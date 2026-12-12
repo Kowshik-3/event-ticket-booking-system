@@ -4,25 +4,40 @@ import type { EventService } from '../services/eventService';
 import { currentUser, requireAdmin } from '../http/auth';
 import { presentBooking, presentEvent } from '../http/presenters';
 import { badRequest } from '../http/errors';
-import { parseId, parseWith } from '../http/validation';
-import { addSeatsSchema, bookSchema, createEventSchema, searchQuerySchema, summaryIdsSchema, updateEventSchema } from './schemas';
+import { parseId, parseWith, parseWithAll } from '../http/validation';
+import { addSeatsSchema, bookSchema, createEventSchema, pagingSchema, searchQuerySchema, summaryIdsSchema, updateEventSchema } from './schemas';
 
 /** Optional Idempotency-Key header: letters, digits, "-" and "_", 8 to 100 characters (a UUID fits). */
 export const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 
+const pagingParams = (query: Record<string, unknown>) => ({ page: query.page, pageSize: query.pageSize });
+
 /** `/api/events` — mounted behind `requireAuth`. */
 export function eventRoutes(events: EventService, bookings: BookingService): Router {
   const router = Router();
 
-  router.get('/', (_req, res) => {
-    res.json(events.listUpcoming().map(presentEvent));
+  // Paged when ?page or ?pageSize is given (TB-27); otherwise the full array, as before.
+  router.get('/', (req, res) => {
+    const paging = parseWith(pagingSchema, pagingParams(req.query));
+    if (!paging) {
+      res.json(events.listUpcoming().map(presentEvent));
+      return;
+    }
+    const result = events.searchPage({ includePast: false }, paging.page, paging.pageSize);
+    res.json({ ...result, items: result.items.map(presentEvent) });
   });
 
   // Must come before "/:id" so "search" is not read as an id.
   router.get('/search', (req, res) => {
-    const filters = parseWith(searchQuerySchema, req.query);
-    res.json(events.search(filters).map(presentEvent));
+    // Filters and paging are checked together, so every problem is reported at once.
+    const [filters, paging] = parseWithAll([searchQuerySchema, req.query], [pagingSchema, pagingParams(req.query)]);
+    if (!paging) {
+      res.json(events.search(filters).map(presentEvent));
+      return;
+    }
+    const result = events.searchPage(filters, paging.page, paging.pageSize);
+    res.json({ ...result, items: result.items.map(presentEvent) });
   });
 
   // Admin list (TB-15): booked seats for several events at once. Before "/:id" too.

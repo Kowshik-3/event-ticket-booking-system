@@ -134,6 +134,25 @@ export const bookSchema = z.object({
     .max(MAX_TICKETS_PER_BOOKING, `must be at most ${MAX_TICKETS_PER_BOOKING} per booking`),
 });
 
+/**
+ * Optional paging for event lists (TB-27): ?page=2&pageSize=12. Give either to get a page
+ * object back; give neither for the plain array (unchanged for existing clients).
+ */
+export const MAX_PAGE_SIZE = 50;
+export const DEFAULT_PAGE_SIZE = 12;
+const pageNumber = (max: number, label: string) =>
+  z
+    .string({ invalid_type_error: 'must be given once' })
+    .regex(/^\d{1,6}$/, `must be a whole number from 1 to ${label}`)
+    .transform(Number)
+    .refine((n) => n >= 1 && n <= max, `must be a whole number from 1 to ${label}`)
+    .optional();
+export const pagingSchema = z
+  .object({ page: pageNumber(100_000, '100000'), pageSize: pageNumber(MAX_PAGE_SIZE, String(MAX_PAGE_SIZE)) })
+  .transform(({ page, pageSize }) =>
+    page === undefined && pageSize === undefined ? null : { page: page ?? 1, pageSize: pageSize ?? DEFAULT_PAGE_SIZE },
+  );
+
 /** ?ids=1,2,3 for the admin's booking summaries: 1-100 distinct positive ids. */
 export const summaryIdsSchema = z.object({
   ids: z

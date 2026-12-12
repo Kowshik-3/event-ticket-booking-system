@@ -30,6 +30,15 @@ const isTriggerAbort = (error: unknown) =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_TRIGGER';
 
 /** Catalogue rules: unique codes, future dates, partial updates, seat top-ups, safe deletes. */
+/** A page of results: `items` is empty past the last page; `totalPages` is 0 when nothing matches. */
+export interface Page<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export class EventService {
   constructor(
     private readonly events: EventRepository,
@@ -44,6 +53,12 @@ export class EventService {
 
   search(filters: EventSearchFilters): Event[] {
     return this.events.search(filters, this.nowIso());
+  }
+
+  /** A page of upcoming events (no filters) or of a search (TB-27). */
+  searchPage(filters: EventSearchFilters, page: number, pageSize: number): Page<Event> {
+    const { items, total } = this.events.searchPage(filters, this.nowIso(), page, pageSize);
+    return { items, page, pageSize, total, totalPages: Math.ceil(total / pageSize) };
   }
 
   get(id: number): Event {

@@ -71,6 +71,27 @@ export class EventRepository {
 
   /** Every filter given is ANDed together. */
   search(filters: EventSearchFilters, now: string): Event[] {
+    const { where, params } = this.whereFor(filters, now);
+    const rows = this.db
+      .prepare(`SELECT * FROM events ${where} ORDER BY starts_at, id`)
+      .all(...params) as EventRow[];
+    return rows.map(toEvent);
+  }
+
+  /**
+   * One page of a search (TB-27), plus the total number of matches. Ordered by start time,
+   * then id, so the order is total: pages never overlap or skip rows of the same data.
+   */
+  searchPage(filters: EventSearchFilters, now: string, page: number, pageSize: number): { items: Event[]; total: number } {
+    const { where, params } = this.whereFor(filters, now);
+    const { total } = this.db.prepare(`SELECT COUNT(*) AS total FROM events ${where}`).get(...params) as { total: number };
+    const rows = this.db
+      .prepare(`SELECT * FROM events ${where} ORDER BY starts_at, id LIMIT ? OFFSET ?`)
+      .all(...params, pageSize, (page - 1) * pageSize) as EventRow[];
+    return { items: rows.map(toEvent), total };
+  }
+
+  private whereFor(filters: EventSearchFilters, now: string): { where: string; params: unknown[] } {
     const clauses: string[] = [];
     const params: unknown[] = [];
 
@@ -115,10 +136,7 @@ export class EventRepository {
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const rows = this.db
-      .prepare(`SELECT * FROM events ${where} ORDER BY starts_at, id`)
-      .all(...params) as EventRow[];
-    return rows.map(toEvent);
+    return { where, params };
   }
 
   create(event: NewEvent, now: string): Event {
