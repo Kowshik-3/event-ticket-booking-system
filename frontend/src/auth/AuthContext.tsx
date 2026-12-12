@@ -13,28 +13,51 @@ interface AuthValue {
 
 const AuthContext = createContext<AuthValue | null>(null);
 
+/** How often coming back to the tab re-checks the session with the server. */
+export const RECHECK_INTERVAL_MS = 30_000;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState<StoredSession | null>(() => session.get());
 
   // Keeps React in step with the stored session (e.g. cleared after a 401).
   useEffect(() => session.subscribe(setCurrent), []);
 
-  // On start-up, confirm the remembered user with the server (the cookie may have expired
-  // or been logged out elsewhere) and pick up any change to their name or role.
-  // A 401 clears the session inside apiRequest; network errors keep the remembered user.
+  // Confirm the remembered user with the server (the cookie may have expired or been
+  // revoked) and pick up any change to their name or role: on start-up, when the tab comes
+  // back into view (at most every RECHECK_INTERVAL_MS), and when the server refuses
+  // something with 403. A 401 clears the session inside apiRequest; network errors keep
+  // the remembered user.
   useEffect(() => {
-    if (!session.get()) return;
     let cancelled = false;
-    (async () => {
+    let lastCheck = 0;
+    let running = false;
+    async function recheck(force: boolean) {
+      if (!session.get() || running) return;
+      if (!force && Date.now() - lastCheck < RECHECK_INTERVAL_MS) return;
+      running = true;
+      lastCheck = Date.now();
       try {
         const me = await api.me();
-        if (!cancelled && me?.user && session.get()) session.set({ user: me.user });
+        const current = session.get();
+        if (!cancelled && me?.user && current && current.user.id === me.user.id) {
+          if (JSON.stringify(current.user) !== JSON.stringify(me.user)) session.set({ user: me.user });
+        }
       } catch {
-        // Handled above (401) or not worth logging out for (offline).
+        // Handled in apiRequest (401) or not worth logging out for (offline).
+      } finally {
+        running = false;
       }
-    })();
+    }
+    void recheck(true);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void recheck(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const stop = session.onRecheck(() => void recheck(true));
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      stop();
     };
   }, []);
 

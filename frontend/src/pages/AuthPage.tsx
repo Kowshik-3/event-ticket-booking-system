@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { ApiError, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { session, type SessionNotice } from '../auth/session';
 import { Alert, Field, Logo } from '../components/ui';
 
 type Mode = 'login' | 'register';
@@ -23,6 +24,11 @@ function validate(mode: Mode, name: string, email: string, password: string): Fo
 }
 
 /** Shared login / register screen. */
+const SESSION_NOTICES: Record<SessionNotice, string> = {
+  expired: 'Your session has ended: it expired or was signed out on the server. Please log in again.',
+  'other-tab': 'You were logged out in another tab.',
+};
+
 export function AuthPage({ mode }: { mode: Mode }) {
   const { user, login, register } = useAuth();
   const navigate = useNavigate();
@@ -35,6 +41,9 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [fieldErrors, setFieldErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Why the last session ended (expired, revoked, or logged out in another tab), shown once.
+  const [notice] = useState<SessionNotice | null>(() => session.notice());
+  useEffect(() => session.dismissNotice(), []);
 
   if (user) return <Navigate to={from} replace />;
 
@@ -101,6 +110,11 @@ export function AuthPage({ mode }: { mode: Mode }) {
             {isRegister ? 'It takes less than a minute.' : 'Pick up where you left off.'}
           </p>
 
+          {notice && !isRegister && (
+            <p role="status" className="mt-4 rounded-md border border-line bg-paper px-3 py-2 text-sm">
+              {SESSION_NOTICES[notice]}
+            </p>
+          )}
           <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
             {isRegister && (
               <Field label="Name" htmlFor="name" error={fieldErrors.name}>

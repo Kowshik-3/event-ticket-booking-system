@@ -178,7 +178,10 @@ export async function apiRequest<T>(method: Method, path: string, body?: unknown
   const requestId = response.headers.get('x-request-id') ?? undefined;
 
   if (!response.ok) {
-    if (response.status === 401 && signedIn) session.clear();
+    // The server no longer accepts this session (expired, revoked or logged out elsewhere).
+    if (response.status === 401 && signedIn) session.clear('expired');
+    // Refused although signed in: the role may have changed (e.g. admin rights removed).
+    if (response.status === 403 && signedIn) session.requestRecheck();
     throw toApiError(response.status, isJson ? (data as ApiErrorBody) : null, requestId);
   }
   if (!isJson) {

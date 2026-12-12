@@ -16,10 +16,24 @@ export interface StoredSession {
 
 type Listener = (session: StoredSession | null) => void;
 
+/** Why the session ended, for the login screen: shown once, kept per tab (sessionStorage). */
+export type SessionNotice = 'expired' | 'other-tab';
+const NOTICE_KEY = 'ticketbooth.sessionNotice';
+
+function setNotice(notice: SessionNotice | null) {
+  try {
+    if (notice) sessionStorage.setItem(NOTICE_KEY, notice);
+    else sessionStorage.removeItem(NOTICE_KEY);
+  } catch {
+    // Storage unavailable: the login screen just won't explain why.
+  }
+}
+
 const STORAGE_KEY = 'ticketbooth.session';
 /** Over HTTPS the server uses the __Host- name (a subdomain can't plant it), over plain HTTP the bare one. */
 const CSRF_COOKIES = ['__Host-tb_csrf', 'tb_csrf'];
 const listeners = new Set<Listener>();
+const recheckers = new Set<() => void>();
 
 function read(): StoredSession | null {
   try {
@@ -60,11 +74,40 @@ export const session = {
   set(value: StoredSession) {
     const stored: StoredSession = { user: value.user };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    setNotice(null);
     listeners.forEach((listener) => listener(stored));
   },
-  clear() {
+  /**
+   * Forgets the signed-in user. `expired`: the server no longer accepts the session (it
+   * expired, was logged out elsewhere or revoked), so the login screen says so.
+   */
+  clear(reason: 'logout' | 'expired' = 'logout') {
+    const wasSignedIn = read() !== null;
     localStorage.removeItem(STORAGE_KEY);
+    setNotice(reason === 'expired' && wasSignedIn ? 'expired' : null);
     listeners.forEach((listener) => listener(null));
+  },
+  /** Why the last session ended, until dismissed (the login screen shows it once). */
+  notice(): SessionNotice | null {
+    try {
+      const notice = sessionStorage.getItem(NOTICE_KEY);
+      return notice === 'expired' || notice === 'other-tab' ? notice : null;
+    } catch {
+      return null;
+    }
+  },
+  dismissNotice() {
+    setNotice(null);
+  },
+  /** Asks for the user and role to be confirmed with the server (e.g. after a 403). */
+  requestRecheck() {
+    recheckers.forEach((recheck) => recheck());
+  },
+  onRecheck(recheck: () => void): () => void {
+    recheckers.add(recheck);
+    return () => {
+      recheckers.delete(recheck);
+    };
   },
   subscribe(listener: Listener): () => void {
     listeners.add(listener);
@@ -73,3 +116,17 @@ export const session = {
     };
   },
 };
+
+/**
+ * Other tabs share localStorage: when one logs in, logs out or switches account, the
+ * browser fires "storage" here, and this tab follows (the HttpOnly cookie is shared too).
+ */
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    const next = read();
+    if (!next && event.oldValue) setNotice('other-tab');
+    if (next) setNotice(null);
+    listeners.forEach((listener) => listener(next));
+  });
+}

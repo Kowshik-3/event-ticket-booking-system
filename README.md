@@ -261,6 +261,15 @@ In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browser
 
 The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
 
+### Session consistency
+
+The web app follows the server's view of the session:
+
+- **Re-checks with `GET /api/auth/me`:** on start-up, when the tab comes back into view (at most every 30 seconds), and whenever the server answers 403 while signed in. This picks up a changed name or role. The server reads the role from the database on every request, so removed admin rights stop working at once. The admin page then sends the user to the events page with a note.
+- **When the session ends:** if it expired, was revoked, or the account was deleted, any request gets a 401. The app forgets the user and opens the login page, which says "Your session has ended: it expired or was signed out on the server. Please log in again." After logging in, the user returns to the page they were on. Logging out on purpose shows no such message, and being offline keeps the user signed in.
+- **Other tabs:** they share the remembered profile (localStorage) and the HttpOnly cookie. Logging in, logging out or switching account in one tab is followed in the others straight away, through the browser's `storage` event. A tab that was logged out elsewhere says "You were logged out in another tab."
+- **Security is unchanged:** only the user's profile is stored in localStorage, never a token. TB-17's cookies and token revocation are as before.
+
 ### Search filters
 
 The Events page checks its filters before searching and shows every problem at once, under each field: a price that isn't a number, a negative price or one above ₹10,00,000, a max price below the min price, and an end date before the start date. Invalid filters are never sent to the API, and the results on screen stay until the filters are fixed. If a search fails, the earlier results stay visible, marked "Showing the results from before this search", next to the error and **Try again**. **Clear filters** restores the complete list. The API applies the same rules (`GET /api/events/search` returns 400 with field details).
@@ -332,7 +341,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 369 tests
+npm test            # 374 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -340,7 +349,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 157 tests
+npm test            # 169 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -349,8 +358,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 18 | 369 passed | see report |
-| Frontend | 16 | 157 passed | see report |
+| Backend | 19 | 374 passed | see report |
+| Frontend | 17 | 169 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -448,7 +457,7 @@ authenticate → check role → validate body/query (zod) → service (business 
 - **Repositories** hold all SQL, always with bound parameters. LIKE wildcards in search text are escaped.
 - **Services** hold the rules and transactions. They depend on repository classes and a `Clock` interface, not on Express.
 - **Auth middleware** accepts the session cookie (plus the CSRF header for changes) or a Bearer token, refuses revoked tokens, and re-loads the user from the database on every request, so a deleted account or a role change applies immediately. The database role, not the token's, decides permissions.
-- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks, booking request keys kept per customer and event until the outcome is known). A 401 on an authenticated request clears the session, which sends the user back to the login screen. `api/client.ts` turns every failure into a friendly `ApiError` (network, timeout, unavailable, server, client), and `ErrorPanel` shows it with an optional Try again button.
+- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks, booking request keys kept per customer and event until the outcome is known). A 401 on an authenticated request clears the session, which sends the user back to the login screen with a "session ended" message; a 403 re-checks the role; other tabs follow logins and logouts. `api/client.ts` turns every failure into a friendly `ApiError` (network, timeout, unavailable, server, client), and `ErrorPanel` shows it with an optional Try again button.
 
 ---
 
