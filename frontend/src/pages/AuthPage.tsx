@@ -18,17 +18,21 @@ function validate(mode: Mode, name: string, email: string, password: string): Fo
   if (mode === 'register' && !name.trim()) errors.name = 'Please tell us your name';
   if (mode === 'register' && name.trim().length > 80) errors.name = 'Name must be at most 80 characters';
   if (!/^\S+@\S+\.\S+$/.test(email.trim())) errors.email = 'Enter a valid email address';
+  else if (email.trim().length > 254) errors.email = 'Email must be at most 254 characters';
   if (mode === 'register' && password.length < 8) errors.password = 'Password must be at least 8 characters';
+  if (mode === 'register' && password.length > 128) errors.password = 'Password must be at most 128 characters';
   if (mode === 'login' && !password) errors.password = 'Enter your password';
   return errors;
 }
 
-/** Shared login / register screen. */
 const SESSION_NOTICES: Record<SessionNotice, string> = {
   expired: 'Your session has ended: it expired or was signed out on the server. Please log in again.',
   'other-tab': 'You were logged out in another tab.',
 };
 
+const FIELD_LABELS = { name: 'Name', email: 'Email', password: 'Password' };
+
+/** Shared login / register screen. */
 export function AuthPage({ mode }: { mode: Mode }) {
   const { user, login, register } = useAuth();
   const navigate = useNavigate();
@@ -41,6 +45,13 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [fieldErrors, setFieldErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const clearFieldError = (field: keyof FormErrors) =>
+    setFieldErrors((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
   // Why the last session ended (expired, revoked, or logged out in another tab), shown once.
   const [notice] = useState<SessionNotice | null>(() => session.notice());
   useEffect(() => session.dismissNotice(), []);
@@ -62,8 +73,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
       else await login(email.trim(), password);
       navigate(from, { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && err.details.length) {
-        setFieldErrors(err.fieldErrors());
+      if (err instanceof ApiError && err.details.length && !err.outcomeUnknown) {
+        const { fields, unmatched } = err.fieldErrorsFor(FIELD_LABELS);
+        setFieldErrors(fields);
+        if (unmatched || Object.keys(fields).length === 0) setFormError(err.message);
       } else {
         setFormError(errorMessage(err));
       }
@@ -123,7 +136,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
                   className="field-input"
                   autoComplete="name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError('name');
+                  }}
                   aria-invalid={!!fieldErrors.name}
                 />
               </Field>
@@ -135,7 +151,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
                 className="field-input"
                 autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearFieldError('email');
+                }}
                 aria-invalid={!!fieldErrors.email}
               />
             </Field>
@@ -146,7 +165,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
                 className="field-input"
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  clearFieldError('password');
+                }}
                 aria-invalid={!!fieldErrors.password}
               />
             </Field>

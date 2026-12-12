@@ -261,6 +261,16 @@ In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browser
 
 The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
 
+### Validation errors
+
+Invalid requests get a 400 that lists **every** problem at once: `{ "error": "Invalid request - name: is required; price: must be at least 0", "details": [{ "field": "name", "message": "is required" }, …] }`. This applies to creating and editing events, registering, booking and searching.
+
+- **Business rules** are reported together too. Creating or editing an event with a past date *and* a taken code returns one 400 with both fields. Either problem alone keeps its usual answer, so existing clients see no change: 409 "Event code … is already in use" with a `code` detail, or 400 for the past date.
+- **A taken email at registration** is still 409 "That email is already registered", now with an `email` field detail.
+- **Unexpected server errors** (500) never carry `details` or internals, so they can't be mistaken for validation errors.
+
+The web forms check the same rules before sending, so most mistakes are caught without a round trip, and they show every problem at once under its field. The event form covers lengths, a date in the future, price limits and decimals, and seat limits; the registration form covers name, email and password. Errors from the API are placed under their fields with readable wording ("Code is already in use", "Price must be at least 0"). A detail for a field the form doesn't have also shows the overall message. Editing a field clears only that field's error, so several can be fixed before saving again.
+
 ### Session consistency
 
 The web app follows the server's view of the session:
@@ -341,7 +351,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 374 tests
+npm test            # 381 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -349,7 +359,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 169 tests
+npm test            # 175 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -358,8 +368,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 19 | 374 passed | see report |
-| Frontend | 17 | 169 passed | see report |
+| Backend | 20 | 381 passed | see report |
+| Frontend | 18 | 175 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -417,7 +427,7 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 | Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | anyone | `{ "status": "ok", "database": "ok" }`, or 503 `{ "status": "error", "database": "unreachable" }` when the database can't be queried |
-| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ user, csrfToken }` and the session cookies (always role `user`). The token is only in the HttpOnly cookie. 429 past the [registration limit](#login-and-registration-limits) |
+| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ user, csrfToken }` and the session cookies (always role `user`). The token is only in the HttpOnly cookie. 400 lists every invalid field; 409 with an `email` detail when the email is taken. 429 past the [registration limit](#login-and-registration-limits) |
 | POST | `/api/auth/login` | anyone | `{ email, password }` → `{ user, csrfToken }` and the session cookies (browsers). 429 after too many failed attempts |
 | POST | `/api/auth/token` | anyone | `{ email, password }` → `{ token, tokenType: "Bearer", expiresAt, user }`, no cookies (API clients). Same 401/429 rules as login, shared limits |
 | GET | `/api/auth/me` | logged in | `{ user, csrfToken }` for the current session; 401 when it's expired or logged out |
@@ -425,7 +435,7 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 | GET | `/api/events` | logged in | Upcoming events, soonest first |
 | GET | `/api/events/search` | logged in | `q`, `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `includePast` |
 | GET | `/api/events/:id` | logged in | One event |
-| POST | `/api/events` | admin | Create → 201 |
+| POST | `/api/events` | admin | Create → 201. 400 lists every invalid field (including a past date); 409 when only the code is taken |
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |
 | DELETE | `/api/events/:id` | admin | Delete an event with no bookings → 204. Any booking (confirmed or cancelled) → 409 `{ error, bookings: { total, confirmed, cancelled, confirmedTickets } }` |
 | GET | `/api/events/:id/booking-summary` | admin | Booking counts for an event: `{ total, confirmed, cancelled, confirmedTickets }` |

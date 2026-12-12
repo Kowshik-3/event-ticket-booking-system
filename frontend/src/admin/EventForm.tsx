@@ -29,21 +29,50 @@ const valuesFrom = (event?: TicketEvent): FormValues => ({
   seatsAvailable: '100',
 });
 
-/** Light checks so obvious mistakes are caught before a round trip; the API has the final say. */
-function validate(values: FormValues, isCreate: boolean): Errors {
+/** Labels for mapping the API's field errors onto this form. */
+const FIELD_LABELS: Record<keyof FormValues, string> = {
+  code: 'Code',
+  category: 'Category',
+  name: 'Name',
+  venue: 'Venue',
+  description: 'Description',
+  startsAt: 'Date',
+  price: 'Price',
+  seatsAvailable: 'Seats',
+};
+
+const MAX_AMOUNT = 1_000_000;
+
+/**
+ * The API's rules, checked before sending so every mistake shows at once (the API still
+ * has the final say, e.g. on a taken code). `dateChanged`: a past date only matters for a
+ * new event or a changed date.
+ */
+function validate(values: FormValues, isCreate: boolean, dateChanged: boolean): Errors {
   const errors: Errors = {};
   if (!/^[A-Za-z0-9_-]{2,24}$/.test(values.code.trim())) {
     errors.code = '2-24 letters, digits, "-" or "_"';
   }
   if (!values.name.trim()) errors.name = 'Name is required';
+  else if (values.name.trim().length > 120) errors.name = 'Name must be at most 120 characters';
   if (!values.venue.trim()) errors.venue = 'Venue is required';
-  if (!fromLocalInputValue(values.startsAt)) errors.startsAt = 'Pick a date and time';
+  else if (values.venue.trim().length > 120) errors.venue = 'Venue must be at most 120 characters';
+  if (values.description.trim().length > 2000) errors.description = 'Description must be at most 2000 characters';
+  const startsAt = fromLocalInputValue(values.startsAt);
+  if (!startsAt) errors.startsAt = 'Pick a date and time';
+  else if ((isCreate || dateChanged) && new Date(startsAt).getTime() <= Date.now()) errors.startsAt = 'Event date must be in the future';
   const price = Number(values.price);
   if (values.price.trim() === '' || !Number.isFinite(price) || price < 0) errors.price = 'Enter a price of 0 or more';
+  else if (price > MAX_AMOUNT) errors.price = 'Price must be at most 1,000,000';
+  else if (Math.round(price * 100) !== price * 100 && Math.abs(Math.round(price * 100) - price * 100) > 1e-6) {
+    errors.price = 'Price can have at most 2 decimal places';
+  }
   if (isCreate) {
     const seats = Number(values.seatsAvailable);
     if (values.seatsAvailable.trim() === '' || !Number.isInteger(seats) || seats < 0) {
       errors.seatsAvailable = 'Enter a whole number of 0 or more';
+    } else if (seats > MAX_AMOUNT) {
+      errors.seatsAvailable = 'Seats must be at most 1,000,000';
     }
   }
   return errors;
@@ -71,7 +100,15 @@ export function EventForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const set = (patch: Partial<FormValues>) => setValues((current) => ({ ...current, ...patch }));
+  // Editing a field clears its error, so several can be corrected before saving again.
+  const set = (patch: Partial<FormValues>) => {
+    setValues((current) => ({ ...current, ...patch }));
+    setErrors((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(patch) as (keyof FormValues)[]) delete next[key];
+      return next;
+    });
+  };
 
   function buildBody(): EventInput | EventDetailsInput {
     const full: EventInput = {
@@ -100,7 +137,7 @@ export function EventForm({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const found = validate(values, isCreate);
+    const found = validate(values, isCreate, !isCreate && values.startsAt !== valuesFrom(event).startsAt);
     setErrors(found);
     setFormError(null);
     if (Object.keys(found).length) return;
@@ -115,11 +152,11 @@ export function EventForm({
     try {
       await onSubmit(body);
     } catch (err) {
-      if (err instanceof ApiError && err.details.length) {
-        const fieldErrors = err.fieldErrors();
-        const known = Object.keys(fieldErrors).filter((field) => field in values);
-        setErrors(Object.fromEntries(known.map((field) => [field, fieldErrors[field]])) as Errors);
-        if (known.length < Object.keys(fieldErrors).length || known.length === 0) setFormError(err.message);
+      if (err instanceof ApiError && err.details.length && !err.outcomeUnknown) {
+        // Every field the API complained about, together, under its field.
+        const { fields, unmatched } = err.fieldErrorsFor(FIELD_LABELS);
+        setErrors(fields as Errors);
+        if (unmatched || Object.keys(fields).length === 0) setFormError(err.message);
       } else if (err instanceof ApiError && err.outcomeUnknown) {
         // Saving changes is safe to repeat; creating is protected by the unique event code.
         setFormError(

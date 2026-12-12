@@ -64,6 +64,26 @@ export class ApiError extends Error {
     return map;
   }
 
+  /**
+   * The API's field details mapped onto a form: one readable message per known field
+   * ("price: must be at least 0" becomes "Price must be at least 0"), plus whether some
+   * details belong to fields the form doesn't have (then show the overall message too).
+   */
+  fieldErrorsFor(labels: Record<string, string>): { fields: Record<string, string>; unmatched: boolean } {
+    const fields: Record<string, string> = {};
+    let unmatched = false;
+    for (const { field, message } of this.details) {
+      const label = labels[field];
+      if (!label) {
+        unmatched = true;
+        continue;
+      }
+      if (field in fields) continue;
+      fields[field] = /^[a-z]/.test(message) ? `${label} ${message}` : message;
+    }
+    return { fields, unmatched };
+  }
+
   /** The problem is on the connection or server side, so trying again later may work. */
   get retryable(): boolean {
     return this.kind !== 'client';

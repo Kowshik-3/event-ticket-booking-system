@@ -91,7 +91,7 @@ describe('AuthPage', () => {
     await user.type(screen.getByLabelText('Password'), 'correct-horse');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
-    expect(await screen.findByText('must be a valid email address')).toBeInTheDocument();
+    expect(await screen.findByText('Email must be a valid email address')).toBeInTheDocument();
   });
 
   it('shows a duplicate-email conflict in the alert box', async () => {

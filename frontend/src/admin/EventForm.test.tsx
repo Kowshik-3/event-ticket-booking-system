@@ -59,7 +59,7 @@ describe('EventForm', () => {
     await fillCreateForm(user);
     await user.click(screen.getByRole('button', { name: 'Create event' }));
 
-    expect(await screen.findByText('is already in use')).toBeInTheDocument();
+    expect(await screen.findByText('Code is already in use')).toBeInTheDocument();
   });
 
   it('on edit, has no seats field and sends only what changed', async () => {

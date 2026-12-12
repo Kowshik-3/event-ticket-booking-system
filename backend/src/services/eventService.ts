@@ -3,13 +3,13 @@ import type { Clock } from '../domain/clock';
 import type { Event, EventDetailsPatch, EventSearchFilters, NewEvent } from '../domain/types';
 import type { BookingRepository, BookingSummary } from '../repositories/bookingRepository';
 import type { EventRepository } from '../repositories/eventRepository';
-import { conflict, notFound, validationError } from '../http/errors';
+import { conflict, notFound, validationError, type FieldError } from '../http/errors';
 
 /** Event codes are compared and stored trimmed and upper-cased. */
 export const normaliseCode = (code: string) => code.trim().toUpperCase();
 
-const codeInUse = (code: string) =>
-  conflict(`Event code ${code} is already in use`, [{ field: 'code', message: 'is already in use' }]);
+const CODE_IN_USE: FieldError = { field: 'code', message: 'is already in use' };
+const codeInUse = (code: string) => conflict(`Event code ${code} is already in use`, [CODE_IN_USE]);
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -54,8 +54,10 @@ export class EventService {
 
   create(input: NewEvent): Event {
     const event = { ...input, code: normaliseCode(input.code) };
-    this.assertInFuture(event.startsAt);
-    if (this.events.findByCode(event.code)) throw codeInUse(event.code);
+    this.assertBusinessRules(event.code, [
+      this.pastDateIssue(event.startsAt),
+      this.events.findByCode(event.code) ? CODE_IN_USE : null,
+    ]);
 
     try {
       return this.events.create(event, this.nowIso());
@@ -69,14 +71,17 @@ export class EventService {
     const existing = this.get(id);
     const changes: EventDetailsPatch = { ...patch };
 
+    let codeTaken = false;
     if (changes.code !== undefined) {
       changes.code = normaliseCode(changes.code);
       const holder = this.events.findByCode(changes.code);
-      if (holder && holder.id !== id) throw codeInUse(changes.code);
+      codeTaken = holder !== undefined && holder.id !== id;
     }
-    if (changes.startsAt !== undefined && changes.startsAt !== existing.startsAt) {
-      this.assertInFuture(changes.startsAt);
-    }
+    const dateChanged = changes.startsAt !== undefined && changes.startsAt !== existing.startsAt;
+    this.assertBusinessRules(changes.code ?? existing.code, [
+      dateChanged ? this.pastDateIssue(changes.startsAt!) : null,
+      codeTaken ? CODE_IN_USE : null,
+    ]);
 
     try {
       return this.events.update(id, changes, this.nowIso())!;
@@ -118,10 +123,20 @@ export class EventService {
     return this.get(id);
   }
 
-  private assertInFuture(startsAt: string): void {
-    if (new Date(startsAt).getTime() <= this.clock.now().getTime()) {
-      throw validationError([{ field: 'startsAt', message: 'Event date must be in the future' }]);
-    }
+  private pastDateIssue(startsAt: string): FieldError | null {
+    return new Date(startsAt).getTime() <= this.clock.now().getTime() ? { field: 'startsAt', message: 'Event date must be in the future' } : null;
+  }
+
+  /**
+   * Reports every business-rule problem at once, so the admin can fix them together.
+   * One problem keeps its usual answer (409 for a taken code, 400 for a past date);
+   * several come back as one 400 listing each field.
+   */
+  private assertBusinessRules(code: string, found: (FieldError | null)[]): void {
+    const issues = found.filter((issue): issue is FieldError => issue !== null);
+    if (issues.length === 0) return;
+    if (issues.length === 1 && issues[0] === CODE_IN_USE) throw codeInUse(code);
+    throw validationError(issues);
   }
 
   private nowIso(): string {

@@ -46,6 +46,9 @@ const INVALID_CREDENTIALS = 'Invalid email or password';
 const INVALID_SESSION = 'Your session is invalid or has expired';
 
 /** Registration, login and token handling. */
+/** Field detail for a taken email, so forms can show it under the email field. */
+const EMAIL_TAKEN = { field: 'email', message: 'is already registered' };
+
 export class AuthService {
   /** Compared against when an email is unknown, so both failure paths take similar time. Made on first use. */
   private dummyHash: Promise<string> | undefined;
@@ -62,7 +65,7 @@ export class AuthService {
   async register(input: RegisterInput): Promise<AuthResult> {
     const email = input.email.trim().toLowerCase();
     if (this.users.findByEmail(email)) {
-      throw conflict('That email is already registered');
+      throw conflict('That email is already registered', [EMAIL_TAKEN]);
     }
 
     const passwordHash = await this.hasher.hash(input.password, this.settings.bcryptRounds);
@@ -76,7 +79,7 @@ export class AuthService {
       });
       return { ...this.issueToken(user), user };
     } catch (error) {
-      if (isUniqueViolation(error)) throw conflict('That email is already registered');
+      if (isUniqueViolation(error)) throw conflict('That email is already registered', [EMAIL_TAKEN]);
       throw error;
     }
   }
