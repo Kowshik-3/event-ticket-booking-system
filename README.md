@@ -265,6 +265,15 @@ The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The
 
 The Events page checks its filters before searching and shows every problem at once, under each field: a price that isn't a number, a negative price or one above ₹10,00,000, a max price below the min price, and an end date before the start date. Invalid filters are never sent to the API, and the results on screen stay until the filters are fixed. If a search fails, the earlier results stay visible, marked "Showing the results from before this search", next to the error and **Try again**. **Clear filters** restores the complete list. The API applies the same rules (`GET /api/events/search` returns 400 with field details).
 
+The filters are kept in the address, e.g. `/?q=derby&category=sports&from=2031-01-01&maxPrice=500`, so reloading the page, sharing the link and the browser's Back and Forward buttons all show the same search. A shared link opened while logged out comes back to the same filters after logging in. Typing a search updates the address once per pause, and refining the text replaces the history entry instead of adding one per pause. Other filter changes each add one entry, so Back steps through them. Only filter values ever go in the address (never names, emails, tokens or ids). Parameters read from the address are treated as untrusted:
+
+- unknown parameters are ignored and removed
+- text is trimmed and cut to 120 characters
+- an unknown category, a malformed date or an invalid price is dropped
+- for a repeated parameter, only the first value counts
+
+Invalid filters typed on the page never reach the address.
+
 ### Seat availability in the booking dialog
 
 The events list can be out of date by the time a customer books, because others book too. The booking dialog therefore works from the server's latest numbers:
@@ -331,7 +340,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 149 tests
+npm test            # 157 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -341,7 +350,7 @@ npm run build       # type-check + production build
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
 | Backend | 18 | 369 passed | see report |
-| Frontend | 15 | 149 passed | see report |
+| Frontend | 16 | 157 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 

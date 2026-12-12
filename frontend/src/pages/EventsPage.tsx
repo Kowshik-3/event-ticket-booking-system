@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { api } from '../api/endpoints';
 import { CATEGORIES, type Booking, type SearchParams, type TicketEvent } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
@@ -8,7 +9,7 @@ import { useToast } from '../components/Toast';
 import { ErrorPanel } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { firstName, localDayBoundary, pluralize } from '../lib/format';
-import { useDebouncedValue, useNow } from '../lib/hooks';
+import { useNow } from '../lib/hooks';
 
 export interface Filters {
   q: string;
@@ -68,6 +69,48 @@ export function validateFilters(filters: Filters): FilterErrors {
   return errors;
 }
 
+/** URL query parameter order; only these filter values ever go into the address. */
+const URL_KEYS: (keyof Filters)[] = ['q', 'category', 'from', 'to', 'minPrice', 'maxPrice'];
+const MAX_QUERY_LENGTH = 120;
+
+/**
+ * Filters from the address (?q=jazz&category=concert&from=2031-01-01&maxPrice=500).
+ * Untrusted input: unknown parameters are ignored, text is trimmed and capped, an unknown
+ * category, a malformed date or an invalid price is dropped, and only the first value of a
+ * repeated parameter counts.
+ */
+export function filtersFromSearch(search: string): Filters {
+  const params = new URLSearchParams(search);
+  const read = (key: keyof Filters) => (params.get(key) ?? '').trim();
+  const candidate: Filters = {
+    q: read('q').slice(0, MAX_QUERY_LENGTH),
+    category: (CATEGORIES as readonly string[]).includes(read('category')) ? read('category') : '',
+    from: read('from'),
+    to: read('to'),
+    minPrice: read('minPrice'),
+    maxPrice: read('maxPrice'),
+  };
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  for (const key of ['from', 'to'] as const) {
+    if (candidate[key] && (!day.test(candidate[key]) || Number.isNaN(Date.parse(candidate[key])))) candidate[key] = '';
+  }
+  // Drop whatever is still invalid (e.g. a negative price, or "to" before "from").
+  const errors = validateFilters(candidate);
+  for (const key of Object.keys(errors) as (keyof FilterErrors)[]) candidate[key] = '';
+  return candidate;
+}
+
+/** The address query for some filters: '' when none are set, otherwise '?…' in a fixed order. */
+export function filtersToSearch(filters: Filters): string {
+  const params = new URLSearchParams();
+  for (const key of URL_KEYS) {
+    const value = filters[key].trim();
+    if (value) params.set(key, value);
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
 interface LoadState {
   events: TicketEvent[] | null;
   error: unknown;
@@ -83,8 +126,46 @@ export function EventsPage() {
   const { notify } = useToast();
   const now = useNow();
 
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const debouncedFilters = useDebouncedValue(filters, SEARCH_DEBOUNCE_MS);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Filters live in the address, so a reload, Back/Forward and shared links show the same search.
+  const [filters, setFilters] = useState<Filters>(() => filtersFromSearch(location.search));
+  // Debounced copy used for requests and the address. Back/Forward set it at once (below).
+  const [debouncedFilters, setDebouncedFilters] = useState<Filters>(filters);
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setDebouncedFilters((previous) => (JSON.stringify(previous) === JSON.stringify(filters) ? previous : filters)),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [filters]);
+  const searchRef = useRef(location.search);
+  searchRef.current = location.search;
+  const debouncedRef = useRef(debouncedFilters);
+  debouncedRef.current = debouncedFilters;
+
+  // The address follows the (debounced, valid) filters. Refining the search text replaces
+  // the history entry instead of adding one per pause in typing; other changes add one, so
+  // Back steps through them. Unknown or invalid parameters are cleaned up without a new entry.
+  useEffect(() => {
+    if (Object.keys(validateFilters(debouncedFilters)).length > 0) return;
+    const target = filtersToSearch(debouncedFilters);
+    const current = searchRef.current;
+    if (target === current) return;
+    const before = filtersFromSearch(current);
+    const cleanup = filtersToSearch(before) !== current && filtersToSearch(before) === target;
+    const refiningText =
+      before.q !== '' && debouncedFilters.q.trim() !== '' && URL_KEYS.every((key) => key === 'q' || before[key].trim() === debouncedFilters[key].trim());
+    navigate({ search: target }, { replace: cleanup || refiningText });
+  }, [debouncedFilters, navigate]);
+
+  // Back/Forward (or a link) changed the address: show those filters.
+  useEffect(() => {
+    const fromUrl = filtersFromSearch(location.search);
+    if (filtersToSearch(fromUrl) === filtersToSearch(debouncedRef.current)) return;
+    setFilters(fromUrl);
+    setDebouncedFilters(fromUrl);
+  }, [location.search]);
   const [state, setState] = useState<LoadState>({ events: null, error: null });
   const [refreshKey, setRefreshKey] = useState(0);
   const [booking, setBooking] = useState<TicketEvent | null>(null);
