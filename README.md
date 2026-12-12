@@ -377,7 +377,7 @@ The web app aims for WCAG 2.1 AA.
 
 ```powershell
 cd backend
-npm test            # 381 tests
+npm test            # 404 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -385,17 +385,17 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 175 tests
+npm test            # 217 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
 
-**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites, as generated on 2026-12-11 (before the production-configuration work, so 144 backend tests).
+**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites, as generated on 2026-12-11 (an earlier snapshot with 144 backend tests; the counts below are from the latest run on 2026-12-12).
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 20 | 381 passed | see report |
-| Frontend | 18 | 175 passed | see report |
+| Backend | 23 | 404 passed | see report |
+| Frontend | 23 | 217 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
