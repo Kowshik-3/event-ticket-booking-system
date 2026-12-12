@@ -56,6 +56,16 @@ export function BookingDialog({
       const requestKey = user ? pendingBookings.take(user.id, event.id) : dialogKey;
       const { booking, replayed } = await api.bookEvent(event.id, tickets, requestKey);
       if (user) pendingBookings.settle(user.id, event.id);
+      if (replayed && booking.status === 'cancelled') {
+        // The earlier attempt did book, but that booking has since been cancelled (e.g. from
+        // My bookings after the answer was lost). Nothing new was booked; the key is now
+        // forgotten, so confirming again makes a new booking. Never done automatically.
+        setError(
+          `Your earlier booking of ${booking.tickets === 1 ? '1 ticket' : `${booking.tickets} tickets`} for this event was cancelled, so nothing new was booked. Press "Confirm booking" to book again.`,
+        );
+        setSubmitting(false);
+        return;
+      }
       onBooked(booking, replayed);
     } catch (err) {
       // A definite refusal booked nothing: the next attempt starts fresh. Unknown outcomes keep the key.

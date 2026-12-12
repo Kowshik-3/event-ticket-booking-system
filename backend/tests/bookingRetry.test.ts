@@ -85,6 +85,60 @@ describe('booking retries with Idempotency-Key (TB-05)', () => {
     expect(bookingCount()).toBe(1);
   });
 
+  it('lost response, dialog closed and reopened, same key sent again: the first booking comes back and My bookings shows one', async () => {
+    const event = await createEvent(ctx, admin, { seatsAvailable: 50 });
+    const created = await bookWithKey(event.id, 2); // the browser never sees this answer
+    expect(created.status).toBe(201);
+
+    const reopened = await bookWithKey(event.id, 2); // the reopened dialog re-sends the pending key
+    expect(reopened.status).toBe(200);
+    expect(reopened.headers['idempotent-replayed']).toBe('true');
+    expect(reopened.body).toEqual(created.body);
+
+    const mine = await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(customer));
+    expect(mine.body.map((b: { id: number }) => b.id)).toEqual([created.body.id]);
+    expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(48);
+  });
+
+  it('legitimate extra bookings with new keys still work up to the 10-ticket limit; replays never count twice', async () => {
+    const event = await createEvent(ctx, admin, { seatsAvailable: 50 });
+    expect((await bookWithKey(event.id, 4, 'first-booking-key')).status).toBe(201);
+    expect((await bookWithKey(event.id, 4, 'first-booking-key')).status).toBe(200); // a retry, not 8 tickets
+    expect((await bookWithKey(event.id, 4, 'second-booking-key')).status).toBe(201);
+    const overLimit = await bookWithKey(event.id, 3, 'third-booking-key');
+    expect(overLimit.status).toBe(409); // 4 + 4 + 3 > 10
+    expect((await bookWithKey(event.id, 2, 'third-booking-key')).status).toBe(201); // the refused attempt didn't use the key
+    expect(bookingCount()).toBe(3);
+    expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(40);
+    expect((await bookWithKey(event.id, 1, 'fourth-booking-key')).status).toBe(409); // at the limit
+  });
+
+  it('parallel requests with one key but different details: one booking, the rest replay or are refused', async () => {
+    const event = await createEvent(ctx, admin, { seatsAvailable: 50 });
+    const results = await Promise.all([2, 3, 2, 4, 2].map((tickets) => bookWithKey(event.id, tickets)));
+    expect(bookingCount()).toBe(1);
+    const created = results.filter((r) => r.status === 201);
+    expect(created).toHaveLength(1);
+    for (const res of results) {
+      if (res.status === 200) expect(res.body.id).toBe(created[0]!.body.id);
+      else if (res.status !== 201) expect(res.status).toBe(409);
+    }
+    const booked = created[0]!.body.tickets as number;
+    expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(50 - booked);
+  });
+
+  it('cancellation is unchanged for a replayed booking: cancels once, seats come back once, a later replay doesn\'t rebook', async () => {
+    const event = await createEvent(ctx, admin, { seatsAvailable: 50 });
+    await bookWithKey(event.id, 3);
+    const replay = await bookWithKey(event.id, 3);
+    const cancel = () => request(ctx.app).post(`/api/bookings/${replay.body.id}/cancel`).set('Authorization', bearer(customer));
+    expect((await cancel()).status).toBe(200);
+    expect((await cancel()).status).toBe(409);
+    expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(50);
+    expect((await bookWithKey(event.id, 3)).body.status).toBe('cancelled');
+    expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(50);
+  });
+
   it('keys belong to one customer: another customer\'s identical key books normally', async () => {
     const event = await createEvent(ctx, admin, { seatsAvailable: 50 });
     const someoneElse = await registerUser(ctx.app);

@@ -51,10 +51,10 @@ afterEach(() => {
 
 type Outcome = { ok: true; id: number; replayed: boolean } | { ok: false; error: string };
 
-/** Starts `count` processes, waits until all are ready, then lets them book at once. */
-async function race(count: number, tickets: number): Promise<Outcome[]> {
+/** Starts one process per entry (its ticket count), waits until all are ready, then lets them book at once. */
+async function race(ticketsPerProcess: number[]): Promise<Outcome[]> {
   const goFile = join(dir, 'go');
-  const children = Array.from({ length: count }, () =>
+  const children = ticketsPerProcess.map((tickets) =>
     spawn(process.execPath, ['--import', 'tsx', WORKER, dbFile, goFile, String(userId), String(eventId), String(tickets), KEY], {
       cwd: BACKEND,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -90,7 +90,7 @@ async function race(count: number, tickets: number): Promise<Outcome[]> {
 
 describe('same-key booking requests running in parallel processes', () => {
   it('make exactly one booking; every request gets that booking back', async () => {
-    const outcomes = await race(6, 3);
+    const outcomes = await race([3, 3, 3, 3, 3, 3]);
 
     expect(outcomes.every((o) => o.ok)).toBe(true);
     const ok = outcomes as Extract<Outcome, { ok: true }>[];
@@ -100,6 +100,20 @@ describe('same-key booking requests running in parallel processes', () => {
     const rows = db.prepare('SELECT tickets, request_key FROM bookings').all();
     expect(rows).toEqual([{ tickets: 3, request_key: KEY }]);
     expect(db.prepare('SELECT seats_available AS n FROM events WHERE id = ?').get(eventId)).toEqual({ n: 97 });
+  }, 60_000);
+
+  it('with different ticket counts: still one booking; the others get it back or a 409, never a second booking', async () => {
+    const outcomes = await race([1, 2, 3, 1, 2, 3]);
+
+    const rows = db.prepare('SELECT id, tickets FROM bookings').all() as { id: number; tickets: number }[];
+    expect(rows).toHaveLength(1);
+    const [booking] = rows;
+    for (const o of outcomes) {
+      if (o.ok) expect(o.id).toBe(booking!.id);
+      else expect(o.error).toMatch(/^This booking request was already completed/);
+    }
+    expect(outcomes.filter((o) => o.ok && !o.replayed)).toHaveLength(1);
+    expect(db.prepare('SELECT seats_available AS n FROM events WHERE id = ?').get(eventId)).toEqual({ n: 100 - booking!.tickets });
   }, 60_000);
 });
 

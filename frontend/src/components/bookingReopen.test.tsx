@@ -6,9 +6,10 @@ import { api } from '../api/endpoints';
 import type { TicketEvent, User } from '../api/types';
 import { pendingBookings } from '../lib/pendingBookings';
 import { customer, makeBooking, makeEvent, renderWithProviders } from '../test/utils';
+import { EventsPage } from '../pages/EventsPage';
 import { BookingDialog } from './BookingDialog';
 
-vi.mock('../api/endpoints', () => ({ api: { bookEvent: vi.fn() } }));
+vi.mock('../api/endpoints', () => ({ api: { bookEvent: vi.fn(), listEvents: vi.fn(), searchEvents: vi.fn() } }));
 
 /**
  * Regression (TB-05 follow-up): the server made the booking but the answer was lost, and the
@@ -96,5 +97,72 @@ describe('reopening the booking dialog after a lost answer', () => {
     await attempt(jazz);
     const stored = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).map((name) => [name, sessionStorage.getItem(name)]);
     expect(stored).toEqual([[`ticketbooth.pendingBooking.${customer.id}:${jazz.id}`, sentKeys()[0]]]);
+  });
+
+  it('the full scenario on the Events page: lost answer, close, reopen, confirm → the first booking comes back, no second booking', async () => {
+    const ui = userEvent.setup();
+    vi.mocked(api.listEvents).mockResolvedValue([jazz]);
+    vi.mocked(api.searchEvents).mockResolvedValue([]);
+    const firstBooking = makeBooking({ id: 41, eventId: jazz.id, tickets: 2, event: { name: jazz.name } });
+    // 1–3: the server books, the browser loses the answer. 5: the server replays booking 41.
+    vi.mocked(api.bookEvent).mockRejectedValueOnce(lostAnswer()).mockResolvedValueOnce({ booking: firstBooking, replayed: true });
+    renderWithProviders(<EventsPage />, { user: customer });
+
+    await ui.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
+    await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await screen.findByRole('alert');
+    await ui.click(screen.getByRole('button', { name: 'Not now' })); // 4: closes the dialog
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await ui.click(screen.getByRole('button', { name: 'Book Monsoon Jazz Evening' })); // 5: same event again
+    await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+
+    expect(await screen.findByText(/Your earlier booking of 2 tickets for Monsoon Jazz Evening had already gone through, so no new booking was made./)).toBeInTheDocument();
+    const [first, second] = vi.mocked(api.bookEvent).mock.calls;
+    expect(second).toEqual(first); // same event, tickets and key
+    expect(pendingBookings.peek(customer.id, jazz.id)).toBeNull();
+  });
+
+  it('reopened with a different ticket count: the server refuses (409), explains, and the next confirm is a new booking', async () => {
+    const ui = userEvent.setup();
+    const mismatch = 'This booking request was already completed (1 ticket for Monsoon Jazz Evening). Check My bookings before booking again.';
+    vi.mocked(api.bookEvent).mockRejectedValueOnce(lostAnswer()).mockRejectedValueOnce(new ApiError(409, mismatch)).mockResolvedValueOnce(ok());
+    await attempt(jazz); // 1 ticket, answer lost
+
+    renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
+    await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(mismatch);
+
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' })); // deliberate: books 2 more
+    await waitFor(() => expect(api.bookEvent).toHaveBeenCalledTimes(3));
+    const keys = sentKeys();
+    expect(keys[1]).toBe(keys[0]); // the reopened dialog re-sent the pending key
+    expect(keys[2]).not.toBe(keys[0]); // after the refusal, a fresh key
+    expect(vi.mocked(api.bookEvent).mock.calls.map((call) => call[1])).toEqual([1, 2, 2]);
+  });
+
+  it('if the earlier booking was cancelled meanwhile, says so, books nothing by itself, and the next confirm books anew', async () => {
+    const ui = userEvent.setup();
+    const cancelled = makeBooking({ id: 41, tickets: 1, status: 'cancelled', cancelledAt: new Date().toISOString() });
+    vi.mocked(api.bookEvent).mockRejectedValueOnce(lostAnswer()).mockResolvedValueOnce({ booking: cancelled, replayed: true }).mockResolvedValueOnce(ok());
+    await attempt(jazz);
+
+    const onBooked = vi.fn();
+    renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={onBooked} />, { user: customer });
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your earlier booking of 1 ticket for this event was cancelled, so nothing new was booked. Press "Confirm booking" to book again.',
+    );
+    expect(onBooked).not.toHaveBeenCalled();
+    expect(api.bookEvent).toHaveBeenCalledTimes(2);
+
+    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
+    const keys = sentKeys();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 });
