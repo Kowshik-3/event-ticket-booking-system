@@ -44,7 +44,7 @@ describe('AdminPage', () => {
     await user.click(screen.getByLabelText('Include past events'));
 
     expect(await screen.findByText('Last Year')).toBeInTheDocument();
-    expect(api.searchEvents).toHaveBeenCalledWith({ includePast: 'true' });
+    expect(api.searchEvents).toHaveBeenCalledWith(expect.objectContaining({ includePast: 'true' }));
   });
 
   it('adds seats (default 50) and confirms with a toast', async () => {

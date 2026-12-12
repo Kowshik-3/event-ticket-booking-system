@@ -358,6 +358,11 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 - **Notifications**: "Booked 2 tickets for Tughlaq." comes with a working **View in My bookings** link. A notification stays while the pointer is over it or focus is inside it, then resumes from the time it had left. Escape or ✕ dismisses it, and it is announced politely.
 - **Login artwork**: the ticket stubs are placed relative to the panel, with the last one pinned to its right edge. They stay inside it at 1024, 1280 and 1440px (checked in a browser).
 
+## Pagination and fonts
+
+- **Pagination**: the events page shows 12 events per page and the admin list 25. Only that page is downloaded (`?page=&pageSize=`, ordered by start time then id, so pages never overlap). The events page keeps the page in the address (`/?category=sports&page=2`), so reloads, shared links and Back/Forward work. New filters go back to page 1 with a single request. A page that no longer exists (events deleted or started) shows the last page instead. Moving to another page puts focus on the results heading ("Upcoming events, page 2 of 3"). Without `page`/`pageSize` the API still returns the full array, so older clients are unaffected; the web app also accepts an array as a single page. My bookings isn't paged: a customer's own list is small and is split into "Coming up" and "Past and cancelled" on the page.
+- **Fonts**: the Google Fonts request asks only for the weights in use (Fraunces 500/600, Plex Mono 400/600, Plex Sans 400/500/600; 9 faces down to 7). The font CSS went from 18,288 to 14,675 bytes, measured in a browser. Text shows straight away in local fallbacks (`display=swap`) that are resized to the web fonts. Measured on rendered text, swapping Georgia for Fraunces used to change heading widths by 6–7%; with the resized fallback it's 0–1%. Arial and Courier New already match Plex Sans and Plex Mono. The page is a client-rendered app, so the font CSS downloads alongside the app script. Self-hosting the fonts would remove the third-party request altogether, but that means adding the font files to the repo (see Assumptions).
+
 ## Accessibility
 
 The web app aims for WCAG 2.1 AA.
@@ -453,8 +458,8 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 | POST | `/api/auth/token` | anyone | `{ email, password }` → `{ token, tokenType: "Bearer", expiresAt, user }`, no cookies (API clients). Same 401/429 rules as login, shared limits |
 | GET | `/api/auth/me` | logged in | `{ user, csrfToken }` for the current session; 401 when it's expired or logged out |
 | POST | `/api/auth/logout` | logged in | Revokes this session's token on the server and clears the cookies → 204 |
-| GET | `/api/events` | logged in | Upcoming events, soonest first |
-| GET | `/api/events/search` | logged in | `q`, `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `includePast` |
+| GET | `/api/events` | logged in | Upcoming events, soonest first (then by id). Optional `page` and `pageSize` (1-50, default 12): with either, the answer is `{ items, page, pageSize, total, totalPages }` instead of the array |
+| GET | `/api/events/search` | logged in | `q`, `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `includePast`, plus the same optional `page`/`pageSize`. Invalid filters and paging are reported together |
 | GET | `/api/events/:id` | logged in | One event |
 | POST | `/api/events` | admin | Create → 201. 400 lists every invalid field (including a past date); 409 when only the code is taken |
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |

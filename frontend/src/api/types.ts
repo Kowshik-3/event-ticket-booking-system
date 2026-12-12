@@ -96,4 +96,24 @@ export interface SearchParams {
   minPrice?: string;
   maxPrice?: string;
   includePast?: 'true' | 'false';
+  /** Paging (TB-27): with either, the API answers with a Page instead of an array. */
+  page?: string;
+  pageSize?: string;
 }
+
+export interface Paging {
+  page: number;
+  pageSize: number;
+}
+
+/** One page of results. `totalPages` is 0 when nothing matches; past the end `items` is empty. */
+export interface Page<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+/** Event lists come back as a Page when paging was asked for (an array from an older server). */
+export type EventList = TicketEvent[] | Page<TicketEvent>;

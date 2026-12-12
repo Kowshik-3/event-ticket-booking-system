@@ -6,6 +6,11 @@ import { useToast } from '../components/Toast';
 import { CategoryTag, ErrorPanel } from '../components/ui';
 import { formatDateTime, formatPrice, hasStarted, pluralize } from '../lib/format';
 import { useDocumentTitle, useMediaQuery, useNow } from '../lib/hooks';
+import { asPage } from '../lib/paging';
+import { Pagination } from '../components/Pagination';
+
+/** Events per admin page (TB-27). */
+export const ADMIN_PAGE_SIZE = 25;
 import { AddSeatsDialog, DeleteEventDialog } from './AdminDialogs';
 import { EventForm } from './EventForm';
 
@@ -30,12 +35,28 @@ export function AdminPage() {
   const wide = useMediaQuery('(min-width: 768px)', true);
   // Booked seats per event (TB-15). Optional: if it can't be loaded the list still works.
   const [summaries, setSummaries] = useState<Record<number, BookingSummary> | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [total, setTotal] = useState(0);
 
   const load = useCallback(async () => {
     setUpdating(true);
     try {
-      const list = includePast ? await api.searchEvents({ includePast: 'true' }) : await api.listEvents();
+      const paging = { page, pageSize: ADMIN_PAGE_SIZE };
+      const result = asPage(
+        includePast
+          ? await api.searchEvents({ includePast: 'true', page: String(page), pageSize: String(ADMIN_PAGE_SIZE) })
+          : await api.listEvents(paging),
+      );
+      // This page is gone (the last event on it was deleted): show the new last page.
+      if (result.totalPages > 0 && page > result.totalPages) {
+        setPage(result.totalPages);
+        return;
+      }
+      const list = result.items;
       setEvents(list);
+      setTotalPages(result.totalPages);
+      setTotal(result.total);
       setError(null);
       const ids = list.map((event) => event.id).slice(0, 100);
       // Kept apart from the list: a failure here only hides the "Booked" figures.
@@ -51,7 +72,7 @@ export function AdminPage() {
     } finally {
       setUpdating(false);
     }
-  }, [includePast]);
+  }, [includePast, page]);
 
   function retry() {
     setEvents((current) => (current && current.length ? current : null));
@@ -109,7 +130,10 @@ export function AdminPage() {
               type="checkbox"
               className="h-4 w-4 accent-accent"
               checked={includePast}
-              onChange={(e) => setIncludePast(e.target.checked)}
+              onChange={(e) => {
+                setIncludePast(e.target.checked);
+                setPage(1);
+              }}
             />
             Include past events
           </label>
@@ -126,7 +150,7 @@ export function AdminPage() {
       )}
 
       <p className="mt-6 min-h-5 text-sm text-muted" aria-live="polite">
-        {updating && events !== null ? 'Updating the list…' : ''}
+        {updating && events !== null ? 'Updating the list…' : events?.length ? `${total.toLocaleString('en-IN')} ${total === 1 ? 'event' : 'events'}${totalPages > 1 ? `, page ${page} of ${totalPages}` : ''}` : ''}
       </p>
 
       {events === null ? (
@@ -203,6 +227,10 @@ export function AdminPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {events !== null && events.length > 0 && (
+        <Pagination page={page} totalPages={totalPages} onChange={setPage} label="Event list pages" disabled={updating} />
       )}
 
       {dialog?.kind === 'create' && (

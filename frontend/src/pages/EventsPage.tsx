@@ -10,6 +10,8 @@ import { ErrorPanel } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { firstName, istDayBoundary, pluralize } from '../lib/format';
 import { useDocumentTitle, useNow } from '../lib/hooks';
+import { asPage } from '../lib/paging';
+import { Pagination } from '../components/Pagination';
 
 export interface Filters {
   q: string;
@@ -102,11 +104,28 @@ export function filtersFromSearch(search: string): Filters {
 
 /** The address query for some filters: '' when none are set, otherwise '?…' in a fixed order. */
 export function filtersToSearch(filters: Filters): string {
+  return buildSearch(filters, 1);
+}
+
+/** Events per page (TB-27). */
+export const PAGE_SIZE = 12;
+const MAX_PAGE = 100_000;
+
+/** The page number in the address (?page=3); 1 when missing or not a sensible number. */
+export function pageFromSearch(search: string): number {
+  const raw = new URLSearchParams(search).get('page') ?? '';
+  const page = /^\d{1,6}$/.test(raw) ? Number(raw) : 1;
+  return page >= 1 && page <= MAX_PAGE ? page : 1;
+}
+
+/** Filters plus page as an address query; page 1 is left out so the plain address stays short. */
+export function buildSearch(filters: Filters, page: number): string {
   const params = new URLSearchParams();
   for (const key of URL_KEYS) {
     const value = filters[key].trim();
     if (value) params.set(key, value);
   }
+  if (page > 1) params.set('page', String(page));
   const text = params.toString();
   return text ? `?${text}` : '';
 }
@@ -116,6 +135,10 @@ interface LoadState {
   error: unknown;
   /** The filters `events` were loaded for. */
   query?: string;
+  /** Paging (TB-27): all matches, and which page of how many is shown. */
+  total?: number;
+  page?: number;
+  totalPages?: number;
 }
 
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -148,16 +171,19 @@ export function EventsPage() {
   // The address follows the (debounced, valid) filters. Refining the search text replaces
   // the history entry instead of adding one per pause in typing; other changes add one, so
   // Back steps through them. Unknown or invalid parameters are cleaned up without a new entry.
+  // New filters go back to page 1 (TB-27); the same filters keep the page.
   useEffect(() => {
     if (Object.keys(validateFilters(debouncedFilters)).length > 0) return;
-    const target = filtersToSearch(debouncedFilters);
     const current = searchRef.current;
-    if (target === current) return;
     const before = filtersFromSearch(current);
-    const cleanup = filtersToSearch(before) !== current && filtersToSearch(before) === target;
+    if (filtersToSearch(before) === filtersToSearch(debouncedFilters)) {
+      const canonical = buildSearch(debouncedFilters, pageFromSearch(current));
+      if (canonical !== current) navigate({ search: canonical }, { replace: true });
+      return;
+    }
     const refiningText =
       before.q !== '' && debouncedFilters.q.trim() !== '' && URL_KEYS.every((key) => key === 'q' || before[key].trim() === debouncedFilters[key].trim());
-    navigate({ search: target }, { replace: cleanup || refiningText });
+    navigate({ search: buildSearch(debouncedFilters, 1) }, { replace: refiningText });
   }, [debouncedFilters, navigate]);
 
   // Back/Forward (or a link) changed the address: show those filters.
@@ -175,22 +201,42 @@ export function EventsPage() {
   const [updating, setUpdating] = useState(false);
   // Phones: dates and prices fold away under one button (TB-22). Values stay in the inputs.
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  // The page lives in the address with the filters (TB-27), so it survives reloads and links.
+  const page = pageFromSearch(location.search);
+  const urlFiltersKey = filtersToSearch(filtersFromSearch(location.search));
+  const lastFetch = useRef('');
 
   useEffect(() => {
     // Invalid filters are shown as field errors and never sent: the current results stay.
     if (Object.keys(validateFilters(debouncedFilters)).length > 0) return;
-    // Only the newest request may update the list: answers for out-of-date filters are dropped.
-    const requestId = ++latestRequest.current;
+    // New filters always start at page 1, even before the address has caught up.
+    const requestPage = urlFiltersKey === filtersToSearch(debouncedFilters) ? page : 1;
     const filtered = hasFilters(debouncedFilters);
     const params = toSearchParams(debouncedFilters);
     const query = JSON.stringify(filtered ? params : {});
-    const request = filtered ? api.searchEvents(params) : api.listEvents();
+    // The address catching up (page 2 -> 1 after new filters) must not fetch the same page twice.
+    const fetchKey = `${query}|${requestPage}|${refreshKey}`;
+    if (fetchKey === lastFetch.current) return;
+    lastFetch.current = fetchKey;
+    // Only the newest request may update the list: answers for out-of-date filters are dropped.
+    const requestId = ++latestRequest.current;
+    const paging = { page: requestPage, pageSize: PAGE_SIZE };
+    const request = filtered
+      ? api.searchEvents({ ...params, page: String(paging.page), pageSize: String(paging.pageSize) })
+      : api.listEvents(paging);
     setUpdating(true);
 
     request
-      .then((events) => {
+      .then((list) => {
         if (requestId !== latestRequest.current) return;
-        setState({ events, error: null, query });
+        const result = asPage(list);
+        // A page that no longer exists (events deleted or started): show the last one.
+        if (result.totalPages > 0 && requestPage > result.totalPages) {
+          setUpdating(false);
+          navigate({ search: buildSearch(debouncedRef.current, result.totalPages) }, { replace: true });
+          return;
+        }
+        setState({ events: result.items, error: null, query, total: result.total, page: result.page, totalPages: result.totalPages });
         setUpdating(false);
       })
       .catch((error: unknown) => {
@@ -198,13 +244,22 @@ export function EventsPage() {
         setUpdating(false);
         // A failed request keeps the results already on screen (marked as earlier results when
         // they were for other filters) next to the error and Try again.
-        setState((current) => ({ events: current.events ?? [], error, query: current.query }));
+        setState((current) => ({ ...current, events: current.events ?? [], error }));
       });
-  }, [debouncedFilters, refreshKey]);
+  }, [debouncedFilters, refreshKey, page, urlFiltersKey, navigate]);
+
+  /** Another page: a new history entry, then focus the results heading for keyboard users. */
+  function goToPage(target: number) {
+    navigate({ search: buildSearch(debouncedFilters, target) });
+    const heading = document.getElementById('results-heading');
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: 'start' });
+  }
 
   const update = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtered = hasFilters(filters);
   const loading = state.events === null;
+  const total = state.total ?? state.events?.length ?? 0;
   const activeMoreFilters = (['from', 'to', 'minPrice', 'maxPrice'] as const).filter((key) => filters[key].trim() !== '').length;
   const errors = validateFilters(filters);
   const invalid = Object.keys(errors).length > 0;
@@ -375,8 +430,10 @@ export function EventsPage() {
         {!invalid && !updating && !loading && state.error == null && (
           <span data-testid="result-count">
             {filtered
-              ? `${pluralize(state.events!.length, 'event')} ${state.events!.length === 1 ? 'matches' : 'match'}`
-              : `${pluralize(state.events!.length, 'event')} coming up`}
+              ? `${pluralize(total, 'event')} ${total === 1 ? 'matches' : 'match'}`
+              : `${pluralize(total, 'event')} coming up`}
+            {(state.totalPages ?? 0) > 1 &&
+              ` · showing ${(state.page! - 1) * PAGE_SIZE + 1}–${(state.page! - 1) * PAGE_SIZE + state.events!.length}`}
           </span>
         )}
         {filtered && (
@@ -393,7 +450,10 @@ export function EventsPage() {
         </div>
       )}
 
-      <h2 className="sr-only">{filtered ? 'Search results' : 'Upcoming events'}</h2>
+      <h2 id="results-heading" tabIndex={-1} className="sr-only">
+        {filtered ? 'Search results' : 'Upcoming events'}
+        {(state.totalPages ?? 0) > 1 ? `, page ${state.page} of ${state.totalPages}` : ''}
+      </h2>
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading events">
           {Array.from({ length: 4 }, (_, i) => (
@@ -430,6 +490,10 @@ export function EventsPage() {
             <EventCard key={event.id} event={event} now={now} onBook={setBooking} />
           ))}
         </div>
+      )}
+
+      {!loading && !invalid && (
+        <Pagination page={state.page ?? 1} totalPages={state.totalPages ?? 0} onChange={goToPage} label="Event pages" disabled={updating} />
       )}
 
       {booking && <BookingDialog event={booking} onClose={onDialogClose} onBooked={onBooked} onEventChange={onEventChange} />}

@@ -9,6 +9,8 @@ import type {
   EventInput,
   SearchParams,
   TicketEvent,
+  EventList,
+  Paging,
 } from './types';
 
 /** One function per API endpoint. */
@@ -24,14 +26,16 @@ export const api = {
   /** Revokes the session on the server and clears its cookies. */
   logout: () => apiRequest<void>('POST', '/auth/logout'),
 
-  listEvents: () => apiRequest<TicketEvent[]>('GET', '/events'),
+  /** Upcoming events: all of them, or one page with `paging` (TB-27). */
+  listEvents: (paging?: Paging) =>
+    apiRequest<EventList>('GET', paging ? `/events?page=${paging.page}&pageSize=${paging.pageSize}` : '/events'),
 
   searchEvents: (params: SearchParams) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== '') query.set(key, value);
     }
-    return apiRequest<TicketEvent[]>('GET', `/events/search?${query.toString()}`);
+    return apiRequest<EventList>('GET', `/events/search?${query.toString()}`);
   },
 
   getEvent: (id: number) => apiRequest<TicketEvent>('GET', `/events/${id}`),
