@@ -119,12 +119,19 @@ export const SAMPLE_EVENTS: SampleEvent[] = [
   },
 ];
 
-/** `daysFromNow` days after `now`, at the given local time. */
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * `daysFromNow` days after today in India, at the given Indian Standard Time (UTC+05:30),
+ * as a UTC ISO string. Independent of the server's own time zone, so a seed run on a UTC
+ * host still gives "7:30 pm" events (TB-23).
+ */
 export function dateAt(now: Date, daysFromNow: number, hour: number, minute: number): string {
-  const date = new Date(now);
-  date.setDate(date.getDate() + daysFromNow);
-  date.setHours(hour, minute, 0, 0);
-  return date.toISOString();
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  ist.setUTCDate(ist.getUTCDate() + daysFromNow);
+  const day = `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`;
+  return new Date(`${day}T${pad(hour)}:${pad(minute)}:00+05:30`).toISOString();
 }
 
 /**
