@@ -1,6 +1,6 @@
 # Ticketbooth: Event Ticket Booking System
 
-Ticketbooth is a full-stack event ticket booking app built for the Incubyte TDD kata. Customers register, browse upcoming events (concerts, conferences, sports, theatre, comedy, workshops), search and filter them, book 1–10 tickets, and cancel bookings before the event starts. Admins run the box office: they create, edit and delete events (only events with no bookings, so customers never lose their records) and add seats.
+Ticketbooth is a full-stack event ticket booking app built for the Incubyte TDD kata. Customers register, browse upcoming events (concerts, conferences, sports, theatre, comedy, workshops), search and filter them, book tickets (up to 10 per customer for each event), and cancel bookings before the event starts. Admins run the box office: they create, edit and delete events (only events with no bookings, so customers never lose their records) and add seats.
 
 - **Backend:** Node.js + TypeScript, Express 5, SQLite in a file (better-sqlite3), zod validation, bcrypt password hashes, JWT auth.
 - **Frontend:** React 19 + TypeScript single-page app, Tailwind CSS v4, React Router, built with Vite.
@@ -230,7 +230,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 262 tests
+npm test            # 290 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -238,7 +238,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 63 tests
+npm test            # 64 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -247,8 +247,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 13 | 262 passed | see report |
-| Frontend | 9 | 63 passed | see report |
+| Backend | 14 | 290 passed | see report |
+| Frontend | 9 | 64 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -258,6 +258,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
 | `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
+| `ticketLimits.test.ts` | Normal bookings up to 10, over-limit and huge counts refused (400), non-number and bypass payloads, extra fields ignored, per-customer limit across bookings (409 with remaining), parallel requests, cancellations, per event and per customer, existing holdings |
 | `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, forged X-Forwarded-For ignored (directly and behind a proxy), memory bounds |
 | `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart, loads without TypeScript support (Node 20) |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
@@ -309,7 +310,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |
 | DELETE | `/api/events/:id` | admin | Delete an event with no bookings → 204. Any booking (confirmed or cancelled) → 409 `{ error, bookings: { total, confirmed, cancelled, confirmedTickets } }` |
 | GET | `/api/events/:id/booking-summary` | admin | Booking counts for an event: `{ total, confirmed, cancelled, confirmedTickets }` |
-| POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking |
+| POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking. 1–10 tickets per booking (400 otherwise). 409 when it would take the customer past 10 tickets for the event, or there aren't enough seats |
 | POST | `/api/events/:id/add-seats` | admin | `{ "seats": 50 }` → updated event |
 | GET | `/api/bookings/me` | logged in | Caller's bookings, newest first, with event summary |
 | POST | `/api/bookings/:id/cancel` | owner | Cancel → updated booking |
@@ -347,7 +348,7 @@ backend/
   src/
     app.ts  server.ts  config.ts
     db/            connection, schema, migrations (user_version), backup + restore
-    domain/        types, money (paise) and clock
+    domain/        types, money (paise), clock and ticket limits
     repositories/  all SQL
     services/      auth, events, bookings (business rules), bcrypt worker pool
     routes/        handlers + zod schemas
@@ -374,7 +375,7 @@ prompts/           AI chat history (see "My AI Usage")
 ## Assumptions, limitations and deviations
 
 - **No payments, e-tickets, emails, seat maps, waitlists or password reset**, as the spec's non-goals say. A booking reserves seats only.
-- **Ticket limits:** the API accepts 1–1000 tickets per request. The UI caps one booking at 10.
+- **Ticket limits** are enforced by the API, not just the UI: at most **10 tickets per booking**, and at most **10 confirmed tickets per customer for each event** across all their bookings, so splitting into several bookings doesn't get round it. Cancelled bookings don't count. A bigger booking is a `400` (`tickets: must be at most 10 per booking`). Going past the per-customer limit is a `409` that says how many more are allowed, e.g. "You already have 8 tickets for this event. Each customer can book up to 10, so you can add 2 more.", with `limit: { perCustomerPerEvent, alreadyBooked, remaining }`. The check runs inside the booking transaction, so parallel requests can't slip past it. Bookings made before the limit existed are kept. The numbers live in `backend/src/domain/limits.ts`; the booking dialog shows the same ones.
 - **Sold out vs started:** when an event is both, the card shows "Already started".
 - **Dates:** stored and sent in UTC and shown in the browser's time zone. In the search API a bare `to` date covers the whole UTC day. The UI sends exact local-day boundaries instead.
 - **Edit form:** only changed fields are sent. Changing an event's date re-checks that it is in the future. Editing other fields of a past event is allowed.

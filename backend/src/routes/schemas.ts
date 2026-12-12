@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { hasAtMostTwoDecimals, rupeesToPaise } from '../domain/money';
+import { MAX_TICKETS_PER_BOOKING } from '../domain/limits';
 import { CATEGORIES } from '../domain/types';
 
 /**
@@ -125,7 +126,13 @@ export const updateEventSchema = z
     priceCents: body.price,
   }));
 
-export const bookSchema = z.object({ tickets: wholeNumber(1, 1000) });
+export const bookSchema = z.object({
+  tickets: z
+    .number({ required_error: 'is required', invalid_type_error: 'must be a number' })
+    .int('must be a whole number')
+    .min(1, 'must be at least 1')
+    .max(MAX_TICKETS_PER_BOOKING, `must be at most ${MAX_TICKETS_PER_BOOKING} per booking`),
+});
 
 export const addSeatsSchema = z.object({ seats: wholeNumber(1, 1_000_000) });
 

@@ -107,6 +107,17 @@ export class BookingRepository {
     return rows.map(toBookingWithEvent);
   }
 
+  /** Tickets in the user's confirmed bookings for one event. */
+  confirmedTicketsForUser(userId: number, eventId: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(tickets), 0) AS tickets FROM bookings
+         WHERE user_id = ? AND event_id = ? AND status = 'confirmed'`,
+      )
+      .get(userId, eventId) as { tickets: number };
+    return row.tickets;
+  }
+
   /** How many bookings (of each status) reference the event. */
   summaryForEvent(eventId: number): BookingSummary {
     const row = this.db

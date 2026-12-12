@@ -6,7 +6,13 @@ import { formatDateTime, formatPrice } from '../lib/format';
 import { Dialog } from './Dialog';
 import { Alert, CategoryTag } from './ui';
 
+/**
+ * Mirrors the API's limits (backend/src/domain/limits.ts) to guide the customer. The API
+ * enforces them: it refuses a bigger booking, or one that would take a customer past
+ * the per-event limit across several bookings, and the dialog shows its explanation.
+ */
 export const MAX_TICKETS_PER_BOOKING = 10;
+export const MAX_TICKETS_PER_CUSTOMER_PER_EVENT = 10;
 
 /** Ticket stepper (1 … min(seats left, 10)) plus price summary and confirmation. */
 export function BookingDialog({
@@ -31,7 +37,7 @@ export function BookingDialog({
   const hint =
     event.seatsAvailable <= MAX_TICKETS_PER_BOOKING
       ? `${event.seatsAvailable} left in total`
-      : `Up to ${MAX_TICKETS_PER_BOOKING} per booking`;
+      : `Up to ${MAX_TICKETS_PER_CUSTOMER_PER_EVENT} per customer for this event`;
 
   async function confirm() {
     if (!valid || submitting) return;

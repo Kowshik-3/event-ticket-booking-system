@@ -36,7 +36,7 @@ describe('BookingDialog', () => {
     for (let i = 0; i < 12; i++) if (!(more as HTMLButtonElement).disabled) await user.click(more);
 
     expect(screen.getByLabelText('Number of tickets')).toHaveValue(10);
-    expect(screen.getByText('Up to 10 per booking')).toBeInTheDocument();
+    expect(screen.getByText('Up to 10 per customer for this event')).toBeInTheDocument();
   });
 
   it('blocks a typed value above the maximum', async () => {
@@ -69,6 +69,20 @@ describe('BookingDialog', () => {
 
     pending.resolve(booking);
     await vi.waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking));
+  });
+
+  it('explains the per-customer limit when the server refuses (tickets already held)', async () => {
+    const user = userEvent.setup();
+    const message = 'You already have 8 tickets for this event. Each customer can book up to 10, so you can add 2 more.';
+    vi.mocked(api.bookEvent).mockRejectedValue(new ApiError(409, message));
+    render(<BookingDialog event={makeEvent({ seatsAvailable: 500 })} onClose={vi.fn()} onBooked={vi.fn()} />);
+
+    const more = screen.getByRole('button', { name: 'One more ticket' });
+    for (let i = 0; i < 4; i++) await user.click(more);
+    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+
+    expect(api.bookEvent).toHaveBeenCalledWith(expect.any(Number), 5);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
   });
 
   it('shows a refusal from the server inside the dialog', async () => {

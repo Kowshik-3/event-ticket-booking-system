@@ -3,7 +3,23 @@ import type { Clock } from '../domain/clock';
 import type { BookingWithEvent } from '../domain/types';
 import type { BookingRepository } from '../repositories/bookingRepository';
 import type { EventRepository } from '../repositories/eventRepository';
+import { MAX_TICKETS_PER_CUSTOMER_PER_EVENT } from '../domain/limits';
 import { conflict, forbidden, notFound } from '../http/errors';
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** 409 explaining the per-customer limit, with machine-readable numbers for the UI. */
+function overCustomerLimit(alreadyBooked: number) {
+  const limit = MAX_TICKETS_PER_CUSTOMER_PER_EVENT;
+  const remaining = Math.max(0, limit - alreadyBooked);
+  const message =
+    remaining === 0
+      ? `You already have ${plural(alreadyBooked, 'ticket')} for this event. Each customer can book up to ${limit}, so you can't add more.`
+      : `You already have ${plural(alreadyBooked, 'ticket')} for this event. Each customer can book up to ${limit}, so you can add ${remaining} more.`;
+  return conflict(message, [{ field: 'tickets', message: `at most ${remaining} more for this event` }], {
+    limit: { perCustomerPerEvent: limit, alreadyBooked, remaining },
+  });
+}
 
 const seatsLeftMessage = (seats: number) =>
   `Only ${seats} ${seats === 1 ? 'seat' : 'seats'} left for this event`;
@@ -21,6 +37,11 @@ export class BookingService {
     private readonly clock: Clock,
   ) {}
 
+  /**
+   * The per-booking limit is checked by the request schema; the per-customer limit here,
+   * inside the transaction, so parallel requests can't both squeeze under it. IMMEDIATE
+   * takes the write lock before reading, which also keeps it true across processes.
+   */
   book(userId: number, eventId: number, tickets: number): BookingWithEvent {
     return this.db.transaction(() => {
       const now = this.clock.now();
@@ -29,6 +50,10 @@ export class BookingService {
 
       if (new Date(event.startsAt).getTime() <= now.getTime()) {
         throw conflict('This event has already started, so it can no longer be booked');
+      }
+      const alreadyBooked = this.bookings.confirmedTicketsForUser(userId, eventId);
+      if (alreadyBooked + tickets > MAX_TICKETS_PER_CUSTOMER_PER_EVENT) {
+        throw overCustomerLimit(alreadyBooked);
       }
       if (event.seatsAvailable === 0) {
         throw conflict('This event is sold out');
@@ -46,7 +71,7 @@ export class BookingService {
         totalPriceCents: event.priceCents * tickets,
         bookedAt: now.toISOString(),
       });
-    })();
+    }).immediate();
   }
 
   listForUser(userId: number): BookingWithEvent[] {
