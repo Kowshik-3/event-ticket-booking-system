@@ -3,7 +3,7 @@ import type { RequestHandler } from 'express';
 import type { User } from '../domain/types';
 import type { AuthService, SessionClaims } from '../services/authService';
 import { forbidden, unauthorized } from './errors';
-import { CSRF_HEADER, SESSION_COOKIE, readCookie } from './sessionCookies';
+import { CSRF_HEADER, cookieNames, readCookie } from './sessionCookies';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -37,7 +37,9 @@ function sameToken(a: string, b: string): boolean {
  *   so every request that changes something must also carry the session's CSRF token
  *   in the X-CSRF-Token header, which another site can't know.
  */
-export function requireAuth(auth: AuthService): RequestHandler {
+export function requireAuth(auth: AuthService, { secureCookies = false }: { secureCookies?: boolean } = {}): RequestHandler {
+  // Over HTTPS only the __Host- cookie counts: an unprefixed one may have been planted by a subdomain.
+  const sessionCookie = cookieNames(secureCookies).session;
   return (req, _res, next) => {
     const header = req.headers.authorization;
     if (header !== undefined) {
@@ -50,7 +52,7 @@ export function requireAuth(auth: AuthService): RequestHandler {
       return;
     }
 
-    const cookieToken = readCookie(req, SESSION_COOKIE);
+    const cookieToken = readCookie(req, sessionCookie);
     if (!cookieToken) throw unauthorized('Authentication required');
     const { user, session } = auth.authenticate(cookieToken);
 

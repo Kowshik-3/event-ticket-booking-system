@@ -4,7 +4,7 @@ import { DEV_ONLY_JWT_SECRET, loadConfig, MIN_PRODUCTION_SECRET_LENGTH, parseTru
 import { hasAtMostTwoDecimals, paiseToRupees, rupeesToPaise } from '../src/domain/money';
 import { escapeLike } from '../src/repositories/eventRepository';
 import { SAMPLE_EVENTS, seedDatabase } from '../src/scripts/seedData';
-import { bearer, book, createAdmin, createEvent, createTestContext, registerUser, type TestContext } from './helpers';
+import { bearer, book, createAdmin, createEvent, createTestContext, registerUser, sessionFrom, type TestContext } from './helpers';
 
 describe('infrastructure', () => {
   let ctx: TestContext;
@@ -26,9 +26,9 @@ describe('infrastructure', () => {
         .post('/api/auth/login')
         .send({ email: 'persist@example.com', password: 'correct-horse' });
       expect(login.status).toBe(200);
-      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(login.body.token));
+      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(sessionFrom(login)));
       expect(events.body).toEqual([expect.objectContaining({ code: 'KEEP-ME', seatsAvailable: 6 })]);
-      const mine = await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(login.body.token));
+      const mine = await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(sessionFrom(login)));
       expect(mine.body).toHaveLength(1);
     });
 
@@ -80,7 +80,7 @@ describe('infrastructure', () => {
         .send({ email: 'admin@example.com', password: 'seed-password' });
       expect(login.body.user.role).toBe('admin');
 
-      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(login.body.token));
+      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(sessionFrom(login)));
       expect(events.body.map((e: { code: string }) => e.code)).toEqual(SAMPLE_EVENTS.map((e) => e.code));
       expect(events.body.find((e: { code: string }) => e.code === 'TUGHLAQ').seatsAvailable).toBe(0);
     });

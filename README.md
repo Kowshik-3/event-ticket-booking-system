@@ -152,7 +152,7 @@ To serve `frontend/dist` from nginx, Caddy or a CDN instead, leave `STATIC_DIR` 
 - serve `frontend/dist` for everything else, falling back to `index.html` for unknown paths;
 - terminate HTTPS.
 
-If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the frontend's exact origin.
+**The web app and `/api` must share one origin** (same scheme, host and port), as in this layout: the browser only ever calls `/api` on the page's own origin. The login cookies are `SameSite=Strict` and host-only, CORS never allows credentials, and the page reads the CSRF cookie, so a web app on `app.example.com` calling an API on `api.example.com` would not stay logged in. Put both behind one hostname, with the proxy forwarding `/api`. `CLIENT_ORIGIN` is not needed for this ([what it's for](#cors-and-deployments)).
 
 Set `TRUST_PROXY` to the proxy's address: `loopback` when it runs on the same machine, or its IP or subnet, such as `10.0.0.0/8`, or `uniquelocal` for any private network address (several, comma-separated). Otherwise the API sees every visitor as the proxy's address, and the [login limits](#login-and-registration-limits) treat them all as one client.
 
@@ -218,16 +218,32 @@ Password hashing (bcrypt, cost 10, about 0.1 s per hash) runs on worker threads,
 
 | Cookie | Holds | Flags | Why |
 | --- | --- | --- | --- |
-| `tb_session` | the signed JWT | `HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` in production, expires with the token | Page scripts can't read it, so a cross-site scripting (XSS) bug can't steal the login. Other sites can't make the browser send it. |
-| `tb_csrf` | a random CSRF token (32 bytes) that is also a signed claim inside the JWT | readable by the page, `SameSite=Strict`, `Secure` in production | The app sends it back in an `X-CSRF-Token` header on every change. |
+| `tb_session` (`__Host-tb_session` over HTTPS) | the signed JWT | `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, `Secure` in production, expires with the token | Page scripts can't read it, so a cross-site scripting (XSS) bug can't steal the login. Other sites can't make the browser send it. |
+| `tb_csrf` (`__Host-tb_csrf` over HTTPS) | a random CSRF token (32 bytes) that is also a signed claim inside the JWT | readable by the page, `SameSite=Strict`, `Path=/`, no `Domain`, `Secure` in production | The app sends it back in an `X-CSRF-Token` header on every change. |
+
+The JWT is never in a response body the web app receives: login and registration return only `{ user, csrfToken }`, so even a script injected into the page can't read the token and use it elsewhere.
+
+In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browsers only accept such a cookie when it is `Secure`, host-only and `Path=/`, so a neighbouring subdomain (`evil.example.com`) can't plant or overwrite this site's session or CSRF cookie. The API then ignores unprefixed cookies. Plain-HTTP development can't use the prefix (it needs `Secure`), so the bare names are used there.
 
 `localStorage` keeps only the signed-in user's name, email and role, so a reload shows the right screens at once. That isn't a credential. On start-up the app confirms it with `GET /api/auth/me`, so an expired or logged-out session goes straight back to the login screen, and a role change is picked up. A token saved in `localStorage` by an older version is deleted on first load.
 
-**CSRF.** Every request that changes something (booking, cancelling, creating, editing or deleting events, adding seats, logging out) and is authenticated by the cookie must carry `X-CSRF-Token` equal to the session's signed claim. Otherwise it gets `403` "Security check failed…" and nothing changes. Another site can't read the token, and a cookie planted by a neighbouring subdomain doesn't help, because the header must match the claim inside the signed JWT. `SameSite=Strict` is a second layer. Reads (GET) don't need the header. Login and registration can't be forged cross-site either: they take a JSON body, which other sites can't send without CORS permission.
+**CSRF.** Every request that changes something (booking, cancelling, creating, editing or deleting events, adding seats, logging out) and is authenticated by the cookie must carry `X-CSRF-Token` equal to the session's signed claim. Otherwise it gets `403` "Security check failed…" and nothing changes. Another site can't read the token, and a cookie planted by a neighbouring subdomain doesn't help, because the header must match the claim inside the signed JWT. `SameSite=Strict` is a second layer. Reads (GET) don't need the header. Login and registration can't be forged cross-site either (signing a visitor in to an attacker's account): they accept only `application/json` bodies, which an HTML form can't send, and a script on another site can't send them without CORS permission. Form-encoded, multipart and `text/plain` bodies get `400` and no cookie.
 
 **Logout.** `POST /api/auth/logout` revokes the token on the server: its unique id (`jti`) is stored in the `revoked_tokens` table (migration 3) until the token would have expired anyway, then pruned. The cookies are cleared too. From then on that token is refused everywhere, even if it had been copied, and even after a restart. Only that session ends: the same user's logins on other devices keep working. Tokens issued before this change (without a `jti`) are refused, so everyone logs in once after upgrading.
 
-**API clients** (scripts, `curl`) can still use `Authorization: Bearer <token>` with the `token` from the login response. Browsers never add that header by themselves, so Bearer requests need no CSRF token. The web app ignores the `token` field.
+**API clients** (scripts, `curl`, other servers) get a token from `POST /api/auth/token` with the same email and password. It returns `{ token, tokenType: "Bearer", expiresAt, user }` and sets no cookies. Send the token as `Authorization: Bearer <token>`. Browsers never add that header by themselves, so Bearer requests need no CSRF token. `/token` shares the login limits with `/login`, so using both doesn't double anyone's guesses, and `POST /api/auth/logout` with the Bearer header revokes the token. The web app never calls `/token`.
+
+#### CORS and deployments
+
+| Deployment | Works? | What to set |
+| --- | --- | --- |
+| Production, one origin: the API serves the app (`STATIC_DIR`) | Yes | Nothing. `CLIENT_ORIGIN` is unset by default in production, so no CORS headers are sent; same-origin requests don't need them. |
+| Production, one origin behind a reverse proxy that serves `frontend/dist` and forwards `/api` | Yes | `TRUST_PROXY`, HTTPS on the proxy. No `CLIENT_ORIGIN`. |
+| Development: Vite on 5173 forwarding `/api` to 4000 | Yes | Nothing. The browser only talks to 5173, so cookies and CSRF behave as in production (without `Secure`). |
+| Web app and API on different origins (`app.example.com` + `api.example.com`) | No, by design | Use one origin (above). The session cookies are never offered cross-origin. |
+| Your own browser app on another origin calling the API with Bearer tokens | Yes | `CLIENT_ORIGIN=https://that-app.example.com`. It may call the API with `Authorization: Bearer` (tokens from `/token`), never with cookies: CORS never allows credentials. |
+
+`CLIENT_ORIGIN` must be an exact origin: `https://app.example.com`, without a path or trailing slash (that would never match the browser's `Origin` header), and `*` is refused. Invalid values stop the server at startup with a message saying what to use instead. `false` or `none` turn CORS off; that is the production default. In development it defaults to `http://localhost:5173`, which is harmless (no credentials) and not needed by the app itself. Older copies of `.env.example` set `CLIENT_ORIGIN=http://localhost:5173`; in production the server now prints a warning when it sees a localhost origin, so delete that line from `backend/.env`.
 
 **Security headers**, on every response from the API (no extra dependency):
 
@@ -263,7 +279,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 320 tests
+npm test            # 345 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -271,7 +287,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 77 tests
+npm test            # 78 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -280,8 +296,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 15 | 320 passed | see report |
-| Frontend | 10 | 77 passed | see report |
+| Backend | 16 | 345 passed | see report |
+| Frontend | 10 | 78 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -291,7 +307,8 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
 | `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), migration 3 (revoked tokens table), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
-| `sessionSecurity.test.ts` | Session cookie flags (HttpOnly, SameSite, Path, Secure), CSRF required for every cookie-authenticated change (missing, wrong, other session's, planted cookie), Bearer clients, `/me`, logout revokes the token (also after restart, only that session, pruning), security headers and the page CSP |
+| `authExposure.test.ts` | No JWT in any browser-facing response body, `POST /api/auth/token` for API clients (Bearer use, revocation, same errors, shared login limits), login CSRF (form, multipart and text bodies refused), CORS never allows credentials or other origins, CORS off in production, `CLIENT_ORIGIN` validation |
+| `sessionSecurity.test.ts` | Session cookie flags (HttpOnly, SameSite, Path, Secure, `__Host-` prefix over HTTPS and unprefixed cookies ignored there), CSRF required for every cookie-authenticated change (missing, wrong, other session's, planted cookie), Bearer clients, `/me`, logout revokes the token (also after restart, only that session, pruning), security headers and the page CSP |
 | `ticketLimits.test.ts` | Normal bookings up to 10, over-limit and huge counts refused (400), non-number and bypass payloads, extra fields ignored, per-customer limit across bookings (409 with remaining), parallel requests, cancellations, per event and per customer, existing holdings |
 | `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, forged X-Forwarded-For ignored (directly and behind a proxy), memory bounds |
 | `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart, loads without TypeScript support (Node 20) |
@@ -316,7 +333,7 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 | `NODE_ENV` | `development` with `npm run dev`; `production` for the compiled server (`npm start`) | Reported at startup. With `npm run dev`, `production` turns on the strict `JWT_SECRET` rules. The compiled server always applies them |
 | `JWT_SECRET` | dev-only fallback (`npm run dev` only) | Token signing secret. **Always required by the compiled server (`npm start`), at least 32 characters**, and never the dev fallback |
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
+| `CLIENT_ORIGIN` | `http://localhost:5173` in development; none in production | An exact origin (`https://app.example.com`, no trailing slash) allowed to call the API with CORS, **Bearer tokens only**: CORS never allows cookies. The web app doesn't need it (it is same-origin). `false`/`none` turn CORS off. See [CORS and deployments](#cors-and-deployments) |
 | `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
 | `COOKIE_SECURE` | `true` in production, `false` otherwise | Marks the login cookies `Secure` (sent only over HTTPS, and to `localhost`) and turns on HSTS. Set `false` only to test a production build over plain HTTP on another machine |
 | `TRUST_PROXY` | unset (off) | Behind a reverse proxy: the proxy's address(es), so the real client address is used for login limits. `loopback`, an IP, a subnet like `10.0.0.0/8`, or `uniquelocal`, comma-separated. `true` and hop counts are refused (spoofable). Leave unset otherwise |
@@ -331,13 +348,14 @@ Frontend (`frontend/.env`, optional): `VITE_API_PROXY`, where the dev server for
 
 ## API reference
 
-All bodies are JSON. Protected routes need the session cookie that login sets (the web app) or `Authorization: Bearer <token>` (API clients). With the cookie, requests that change something also need the `X-CSRF-Token` header ([details](#sessions-csrf-and-security-headers)). Errors look like `{ "error": "message", "details": [{ "field", "message" }] }`.
+All bodies are JSON. Protected routes need the session cookie that login sets (the web app) or `Authorization: Bearer <token>` with a token from `/api/auth/token` (API clients). With the cookie, requests that change something also need the `X-CSRF-Token` header ([details](#sessions-csrf-and-security-headers)). Errors look like `{ "error": "message", "details": [{ "field", "message" }] }`.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | anyone | `{ "status": "ok", "database": "ok" }`, or 503 `{ "status": "error", "database": "unreachable" }` when the database can't be queried |
-| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user, csrfToken }` and the session cookies (always role `user`). 429 past the [registration limit](#login-and-registration-limits) |
-| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user, csrfToken }` and the session cookies. 429 after too many failed attempts |
+| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ user, csrfToken }` and the session cookies (always role `user`). The token is only in the HttpOnly cookie. 429 past the [registration limit](#login-and-registration-limits) |
+| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ user, csrfToken }` and the session cookies (browsers). 429 after too many failed attempts |
+| POST | `/api/auth/token` | anyone | `{ email, password }` → `{ token, tokenType: "Bearer", expiresAt, user }`, no cookies (API clients). Same 401/429 rules as login, shared limits |
 | GET | `/api/auth/me` | logged in | `{ user, csrfToken }` for the current session; 401 when it's expired or logged out |
 | POST | `/api/auth/logout` | logged in | Revokes this session's token on the server and clears the cookies → 204 |
 | GET | `/api/events` | logged in | Upcoming events, soonest first |
@@ -354,9 +372,10 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 
 Main status codes: 400 validation (incl. invalid JSON and non-numeric ids), 401 not logged in or session invalid (expired, logged out), 403 wrong role, not your booking, or missing CSRF token, 404 unknown event/booking/route, 409 duplicate email or code, sold out, too few seats, already started, already cancelled, 500 generic message plus a `requestId` (details only in the server log, under the same id), 503 health check failed. Every response has an `X-Request-Id` header.
 
-Example:
+Example (get a token with `POST /api/auth/token` first):
 
 ```powershell
+curl.exe -X POST http://localhost:4000/api/auth/token -H "Content-Type: application/json" -d "{\"email\": \"you@example.com\", \"password\": \"your-password\"}"
 curl.exe -X POST http://localhost:4000/api/events/2/book -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d "{\"tickets\": 2}"
 ```
 
@@ -435,12 +454,12 @@ prompts/           AI chat history (see "My AI Usage")
 | `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |
 | Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. (Also expected once after upgrading to the cookie-based login.) |
 | Login seems to work but you're immediately back on the login screen (production build) | The login cookie is `Secure` in production, so the browser drops it over plain HTTP from another machine. Serve over HTTPS, or set `COOKIE_SECURE=false` for a local test. |
-| "Security check failed: this request is missing its CSRF token" | The `tb_csrf` cookie was deleted or belongs to an older login. Reload the page, or log out and in again. |
+| "Security check failed: this request is missing its CSRF token" | The CSRF cookie (`tb_csrf`, or `__Host-tb_csrf` over HTTPS) was deleted or belongs to an older login. Reload the page, or log out and in again. |
 | `better-sqlite3` fails to install | It ships prebuilt binaries for current Node versions. On an unusual platform, install build tools (Python + a C++ compiler) and run `npm install` again. |
 | Start again with fresh data | Stop the API, run `npm run backup` if you might want the data back, delete `backend/data/`, then run `npm run seed`. |
 | `Database schema version N is newer than this version of Ticketbooth supports` | The database was used by a newer release. Deploy that release again, or restore a backup made with this one (`npm run restore`). |
 | `Restore failed: Could not replace … is the server still running?` | Stop the API and run the restore again. |
-| Port 4000 or 5173 is busy | Change `PORT` (and `VITE_API_PROXY` to match), or run Vite with `npm run dev -- --port 5174` (also update `CLIENT_ORIGIN`). |
+| Port 4000 or 5173 is busy | Change `PORT` (and `VITE_API_PROXY` to match), or run Vite with `npm run dev -- --port 5174` (it forwards `/api`, so `CLIENT_ORIGIN` doesn't need to change). |
 
 ---
 

@@ -57,6 +57,15 @@ describe('browser session security (TB-17)', () => {
       document.cookie = 'tb_csrf=abc-123_XYZ; path=/';
       expect(csrfToken()).toBe('abc-123_XYZ');
     });
+
+    it('over HTTPS reads the __Host- CSRF cookie, preferring it to an unprefixed one a subdomain could plant', () => {
+      const cookie = vi.spyOn(document, 'cookie', 'get');
+      cookie.mockReturnValue('__Host-tb_csrf=real-token');
+      expect(csrfToken()).toBe('real-token');
+      cookie.mockReturnValue('tb_csrf=planted; __Host-tb_csrf=real-token');
+      expect(csrfToken()).toBe('real-token');
+      cookie.mockRestore();
+    });
   });
 
   describe('API client', () => {

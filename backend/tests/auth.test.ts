@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { bearer, createAdmin, createTestContext, registerUser, TEST_SECRET, type TestContext } from './helpers';
+import { bearer, createAdmin, createTestContext, registerUser, sessionFrom, TEST_SECRET, type TestContext } from './helpers';
 
 describe('auth', () => {
   let ctx: TestContext;
@@ -11,13 +11,14 @@ describe('auth', () => {
   afterEach(() => ctx.close());
 
   describe('POST /api/auth/register', () => {
-    it('creates a customer and returns a token plus the public profile', async () => {
+    it('creates a customer, signs them in with the session cookie and returns the public profile', async () => {
       const res = await request(ctx.app)
         .post('/api/auth/register')
         .send({ name: '  Asha Rao ', email: 'Asha@Example.com', password: 'correct-horse' });
 
       expect(res.status).toBe(201);
-      expect(res.body.token).toEqual(expect.any(String));
+      expect(sessionFrom(res).token).toEqual(expect.any(String));
+      expect(res.body.token).toBeUndefined(); // only in the HttpOnly cookie
       expect(res.body.user).toEqual({ id: expect.any(Number), name: 'Asha Rao', email: 'asha@example.com', role: 'user' });
     });
 
@@ -87,7 +88,7 @@ describe('auth', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.user).toEqual(user);
-      const payload = jwt.verify(res.body.token, TEST_SECRET, { ignoreExpiration: true }) as jwt.JwtPayload;
+      const payload = jwt.verify(sessionFrom(res).token, TEST_SECRET, { ignoreExpiration: true }) as jwt.JwtPayload;
       expect(payload.sub).toBe(String(user.id));
       expect(payload.role).toBe('user');
       expect(payload.exp! - payload.iat!).toBe(8 * 60 * 60);

@@ -24,7 +24,12 @@ export interface AppDependencies {
   db: DB;
   jwtSecret: string;
   jwtExpiresIn?: string;
-  clientOrigin?: string;
+  /**
+   * A browser origin allowed to call the API with CORS, for Bearer-token clients on
+   * another origin. Never with cookies (no Access-Control-Allow-Credentials). false = no
+   * CORS at all. Defaults to the Vite dev server origin.
+   */
+  clientOrigin?: string | false;
   clock?: Clock;
   /** bcrypt cost factor. 10 by default; tests lower it to stay fast. */
   bcryptRounds?: number;
@@ -77,12 +82,16 @@ export function createApp(deps: AppDependencies): Express {
   app.use(requestId);
   app.use(securityHeaders({ hsts: secureCookies }));
   if (deps.requestLog) app.use(requestLogger(deps.requestLog));
-  app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173', exposedHeaders: [REQUEST_ID_HEADER] }));
+  const clientOrigin = deps.clientOrigin ?? 'http://localhost:5173';
+  if (clientOrigin) {
+    // credentials: false (the default) is deliberate: no other origin may use the session cookies.
+    app.use(cors({ origin: clientOrigin, credentials: false, exposedHeaders: [REQUEST_ID_HEADER] }));
+  }
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', healthCheck(deps.db, logger));
 
-  const authenticated = requireAuth(authService);
+  const authenticated = requireAuth(authService, { secureCookies });
   app.use(
     '/api/auth',
     authRoutes(authService, clock, {

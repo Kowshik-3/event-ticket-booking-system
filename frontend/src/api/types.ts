@@ -10,7 +10,7 @@ export interface User {
   role: 'user' | 'admin';
 }
 
-/** Login and registration also set the session cookies; the body's token is for API clients and is ignored here. */
+/** Login and registration set the session cookies; the token itself never reaches page scripts. */
 export interface AuthResponse {
   user: User;
   csrfToken: string;

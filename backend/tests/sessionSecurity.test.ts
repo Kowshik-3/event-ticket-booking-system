@@ -18,6 +18,8 @@ import {
   FakeClock,
   getEvent,
   registerUser,
+  responseCookies,
+  sessionFrom,
   TEST_SECRET,
   type TestContext,
 } from './helpers';
@@ -35,7 +37,7 @@ interface BrowserLogin {
 async function browserLogin(app: Express, email: string, password: string): Promise<BrowserLogin> {
   const res = await request(app).post('/api/auth/login').send({ email, password });
   if (res.status !== 200) throw new Error(`login failed: ${res.status}`);
-  return { ...res.body, setCookie: ([] as string[]).concat(res.headers['set-cookie'] ?? []) };
+  return { ...sessionFrom(res), setCookie: ([] as string[]).concat(res.headers['set-cookie'] ?? []) };
 }
 
 const cookieHeader = (login: { token: string }) => `tb_session=${login.token}`;
@@ -54,7 +56,7 @@ describe('browser sessions, CSRF, logout and security headers (TB-17)', () => {
   }
 
   describe('session cookie', () => {
-    it('login stores the token in an HttpOnly, SameSite=Strict cookie scoped to /api', async () => {
+    it('login stores the token in an HttpOnly, SameSite=Strict, host-only cookie', async () => {
       const { login } = await customer();
       const session = findCookie(login.setCookie, 'tb_session')!;
 
@@ -62,7 +64,7 @@ describe('browser sessions, CSRF, logout and security headers (TB-17)', () => {
       expect(session).toContain(`tb_session=${login.token}`);
       expect(session).toMatch(/; HttpOnly/i);
       expect(session).toMatch(/; SameSite=Strict/i);
-      expect(session).toMatch(/; Path=\/api(;|$)/);
+      expect(session).toMatch(/; Path=\/(;|$)/);
       expect(session).toMatch(/; Max-Age=28800/); // the 8-hour token lifetime
       expect(session).not.toMatch(/; Domain=/i);
       expect(session).not.toMatch(/; Secure/i); // plain-HTTP development
@@ -123,15 +125,50 @@ describe('browser sessions, CSRF, logout and security headers (TB-17)', () => {
       expect((await request(ctx.app).get('/api/auth/me').set('Cookie', 'tb_session=garbage')).status).toBe(401);
     });
 
-    it('uses Secure cookies and HSTS when served over HTTPS (secureCookies)', async () => {
-      const app = createApp({ db: ctx.db, clock: ctx.clock, jwtSecret: TEST_SECRET, bcryptRounds: 4, secureCookies: true });
-      await registerUser(app, { email: 'secure@example.com' });
-      const login = await browserLogin(app, 'secure@example.com', 'correct-horse');
+    describe('over HTTPS (secureCookies, production)', () => {
+      const secureApp = () =>
+        createApp({ db: ctx.db, clock: ctx.clock, jwtSecret: TEST_SECRET, bcryptRounds: 4, secureCookies: true });
 
-      expect(findCookie(login.setCookie, 'tb_session')).toMatch(/; Secure/i);
-      expect(findCookie(login.setCookie, 'tb_csrf')).toMatch(/; Secure/i);
-      const health = await request(app).get('/api/health');
-      expect(health.headers['strict-transport-security']).toBe('max-age=15552000');
+      it('uses __Host- prefixed, Secure cookies (a subdomain can\'t plant or overwrite them) and HSTS', async () => {
+        const app = secureApp();
+        await registerUser(app, { email: 'secure@example.com' });
+        const login = await browserLogin(app, 'secure@example.com', 'correct-horse');
+
+        const session = findCookie(login.setCookie, '__Host-tb_session')!;
+        const csrf = findCookie(login.setCookie, '__Host-tb_csrf')!;
+        for (const cookie of [session, csrf]) {
+          // What browsers require before they accept a __Host- cookie:
+          expect(cookie).toMatch(/; Secure/i);
+          expect(cookie).toMatch(/; Path=\/(;|$)/);
+          expect(cookie).not.toMatch(/; Domain=/i);
+          expect(cookie).toMatch(/; SameSite=Strict/i);
+        }
+        expect(session).toMatch(/; HttpOnly/i);
+        expect(findCookie(login.setCookie, 'tb_session')).toBeUndefined();
+        const health = await request(app).get('/api/health');
+        expect(health.headers['strict-transport-security']).toBe('max-age=15552000');
+      });
+
+      it('authenticates only with the __Host- cookie: an unprefixed one (which a subdomain could set) is ignored', async () => {
+        const app = secureApp();
+        await registerUser(app, { email: 'secure@example.com' });
+        const login = await browserLogin(app, 'secure@example.com', 'correct-horse');
+
+        expect((await request(app).get('/api/auth/me').set('Cookie', `__Host-tb_session=${login.token}`)).status).toBe(200);
+        expect((await request(app).get('/api/auth/me').set('Cookie', `tb_session=${login.token}`)).status).toBe(401);
+      });
+
+      it('logout clears the __Host- cookies', async () => {
+        const app = secureApp();
+        await registerUser(app, { email: 'secure@example.com' });
+        const login = await browserLogin(app, 'secure@example.com', 'correct-horse');
+        const res = await request(app)
+          .post('/api/auth/logout')
+          .set('Cookie', `__Host-tb_session=${login.token}`)
+          .set('X-CSRF-Token', login.csrfToken);
+        expect(res.status).toBe(204);
+        expect(responseCookies(res)).toEqual({ '__Host-tb_session': '', '__Host-tb_csrf': '' });
+      });
     });
   });
 
@@ -219,7 +256,7 @@ describe('browser sessions, CSRF, logout and security headers (TB-17)', () => {
     it('protects admin changes: creating, editing and deleting events', async () => {
       await createAdmin(ctx);
       const login = await browserLogin(ctx.app, 'boss@example.com', 'admin-password');
-      const event = await createEvent(ctx, { token: login.token, user: login.user as never });
+      const event = await createEvent(ctx, login as never);
 
       const create = await request(ctx.app)
         .post('/api/events')
@@ -272,7 +309,7 @@ describe('browser sessions, CSRF, logout and security headers (TB-17)', () => {
       const res = await logout(login);
       expect(res.status).toBe(204);
       const cleared = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
-      expect(findCookie(cleared, 'tb_session')).toMatch(/tb_session=;.*Path=\/api.*Expires=Thu, 01 Jan 1970/);
+      expect(findCookie(cleared, 'tb_session')).toMatch(/tb_session=;.*Path=\/;.*Expires=Thu, 01 Jan 1970/);
       expect(findCookie(cleared, 'tb_csrf')).toMatch(/tb_csrf=;.*Path=\/;.*Expires=Thu, 01 Jan 1970/);
 
       // The old cookie, or a copy of the token, no longer works anywhere.

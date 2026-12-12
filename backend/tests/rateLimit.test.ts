@@ -64,7 +64,7 @@ describe('auth rate limits (TB-04)', () => {
       ctx.clock.advance(5 * MINUTE);
       const res = await login(ctx.app, { email, password: PASSWORD });
       expect(res.status).toBe(200);
-      expect(res.body.token).toBeTruthy();
+      expect(res.headers['set-cookie']).toEqual(expect.arrayContaining([expect.stringMatching(/^tb_session=/)]));
     });
 
     it('says "in a minute" when less than a minute is left', async () => {

@@ -78,8 +78,29 @@ export function createTestContext(): TestContext {
 }
 
 export interface Session {
+  /** The JWT, taken from the HttpOnly session cookie (login responses don't put it in the body). */
   token: string;
+  csrfToken: string;
   user: { id: number; name: string; email: string; role: string };
+}
+
+/** The cookies a response set, by name. */
+export function responseCookies(res: { headers: Record<string, unknown> }): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  for (const line of ([] as string[]).concat((res.headers['set-cookie'] as string[] | undefined) ?? [])) {
+    const [pair] = line.split(';');
+    const eq = pair!.indexOf('=');
+    cookies[pair!.slice(0, eq)] = decodeURIComponent(pair!.slice(eq + 1));
+  }
+  return cookies;
+}
+
+/** A Session from a login or registration response (token from its session cookie, __Host- prefixed over HTTPS). */
+export function sessionFrom(res: { headers: Record<string, unknown>; body: { user: Session['user']; csrfToken: string } }): Session {
+  const cookies = responseCookies(res);
+  const token = cookies.tb_session ?? cookies['__Host-tb_session'];
+  if (!token) throw new Error('no session cookie in the response');
+  return { token, csrfToken: res.body.csrfToken, user: res.body.user };
 }
 
 let userCounter = 0;
@@ -98,7 +119,7 @@ export async function registerUser(
   };
   const res = await request(app).post('/api/auth/register').send(body);
   if (res.status !== 201) throw new Error(`register failed: ${res.status} ${JSON.stringify(res.body)}`);
-  return res.body as Session;
+  return sessionFrom(res);
 }
 
 /** Inserts an admin directly (the API can't create one) and logs in through the API. */
@@ -115,7 +136,7 @@ export async function createAdmin(ctx: TestContext, email = 'boss@example.com'):
   }
   const res = await request(ctx.app).post('/api/auth/login').send({ email, password: 'admin-password' });
   if (res.status !== 200) throw new Error(`admin login failed: ${res.status}`);
-  return res.body as Session;
+  return sessionFrom(res);
 }
 
 /**
@@ -126,7 +147,7 @@ export async function relogin(ctx: TestContext, session: Session): Promise<Sessi
   const password = session.user.role === 'admin' ? 'admin-password' : 'correct-horse';
   const res = await request(ctx.app).post('/api/auth/login').send({ email: session.user.email, password });
   if (res.status !== 200) throw new Error(`relogin failed: ${res.status}`);
-  return res.body as Session;
+  return sessionFrom(res);
 }
 
 export const bearer = (session: Session | string) =>

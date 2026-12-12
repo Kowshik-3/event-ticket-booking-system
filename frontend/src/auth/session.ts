@@ -17,7 +17,8 @@ export interface StoredSession {
 type Listener = (session: StoredSession | null) => void;
 
 const STORAGE_KEY = 'ticketbooth.session';
-const CSRF_COOKIE = 'tb_csrf';
+/** Over HTTPS the server uses the __Host- name (a subdomain can't plant it), over plain HTTP the bare one. */
+const CSRF_COOKIES = ['__Host-tb_csrf', 'tb_csrf'];
 const listeners = new Set<Listener>();
 
 function read(): StoredSession | null {
@@ -42,9 +43,14 @@ function read(): StoredSession | null {
 
 /** The session's CSRF token, from the readable cookie the server sets at login. */
 export function csrfToken(): string | null {
+  const cookies = new Map<string, string>();
   for (const part of document.cookie.split(';')) {
     const [name, ...rest] = part.trim().split('=');
-    if (name === CSRF_COOKIE) return decodeURIComponent(rest.join('='));
+    if (name) cookies.set(name, decodeURIComponent(rest.join('=')));
+  }
+  for (const name of CSRF_COOKIES) {
+    const value = cookies.get(name);
+    if (value) return value;
   }
   return null;
 }

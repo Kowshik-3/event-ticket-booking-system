@@ -24,12 +24,13 @@ export function authRoutes(auth: AuthService, clock: Clock, options: AuthRouteOp
   const router = Router();
 
   /**
-   * Signs the browser in with the session cookies. The body also has the token for API
-   * clients that use the Authorization header; the web app ignores it and never stores it.
+   * Signs the browser in with the session cookies. The token is deliberately NOT in the
+   * body: page scripts (including an injected one) never get to see it. API clients that
+   * need a token for the Authorization header use POST /token instead.
    */
   const signIn = (res: Response, status: number, { token, user, session }: AuthResult) => {
     setSessionCookies(res, token, session, clock.now().getTime(), secureCookies);
-    res.status(status).json({ token, user: presentUser(user), csrfToken: session.csrf });
+    res.status(status).json({ user: presentUser(user), csrfToken: session.csrf });
   };
   const limiters = limits && {
     loginPerAccount: new RateLimiter(limits.loginPerAccount, clock),
@@ -49,12 +50,10 @@ export function authRoutes(auth: AuthService, clock: Clock, options: AuthRouteOp
     signIn(res, 201, await auth.register(input));
   });
 
-  router.post('/login', async (req, res) => {
+  /** Checks email and password under the login limits (shared by /login and /token, so using both doesn't double the guesses). */
+  const checkCredentials = async (req: Request): Promise<AuthResult> => {
     const input = parseWith(loginSchema, req.body ?? {});
-    if (!limiters) {
-      signIn(res, 200, await auth.login(input));
-      return;
-    }
+    if (!limiters) return auth.login(input);
 
     const ip = clientIp(req);
     const account = `${ip}|${input.email.trim().toLowerCase()}`;
@@ -68,7 +67,26 @@ export function authRoutes(auth: AuthService, clock: Clock, options: AuthRouteOp
     const result = await auth.login(input);
     limiters.loginPerAccount.reset(account);
     limiters.loginPerIp.undo(ip);
-    signIn(res, 200, result);
+    return result;
+  };
+
+  router.post('/login', async (req, res) => {
+    signIn(res, 200, await checkCredentials(req));
+  });
+
+  /**
+   * For API clients (scripts, curl, other servers): the token in the body for
+   * `Authorization: Bearer`, and no cookies. Same credentials and limits as /login.
+   * Browsers don't need this; the web app never calls it.
+   */
+  router.post('/token', async (req, res) => {
+    const { token, user, session } = await checkCredentials(req);
+    res.json({
+      token,
+      tokenType: 'Bearer',
+      expiresAt: new Date(session.exp * 1000).toISOString(),
+      user: presentUser(user),
+    });
   });
 
   /** Who is signed in, and the session's CSRF token (the web app checks this on start-up). */
