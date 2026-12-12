@@ -73,12 +73,13 @@ export function DateStub({ startsAt, muted = false }: { startsAt: string; muted?
   return (
     <div
       className={`flex w-20 shrink-0 flex-col items-center justify-center border-r border-dashed border-line px-2 py-4 text-center font-mono sm:w-24 ${muted ? 'bg-paper/70' : ''}`}
-      aria-label={`${parts.weekday} ${parts.day} ${parts.month} at ${parts.time}`}
+      aria-label={`${parts.weekday} ${parts.day} ${parts.month} at ${parts.time} IST`}
     >
       <span className="text-[11px] tracking-widest text-muted">{parts.weekday}</span>
       <span className="font-display text-3xl leading-tight font-semibold text-ink">{parts.day}</span>
       <span className={`text-xs font-semibold tracking-widest ${muted ? 'text-muted' : 'text-accent'}`}>{parts.month}</span>
       <span className="mt-1 text-[11px] text-muted">{parts.time}</span>
+      <span className="text-[10px] tracking-widest text-muted">IST</span>
     </div>
   );
 }

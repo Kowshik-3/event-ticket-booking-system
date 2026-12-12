@@ -43,6 +43,9 @@ export const api = {
   deleteEvent: (id: number) => apiRequest<void>('DELETE', `/events/${id}`),
 
   bookingSummary: (id: number) => apiRequest<BookingSummary>('GET', `/events/${id}/booking-summary`),
+  /** Admin: booking summaries for several events (at most 100 ids). */
+  bookingSummaries: (ids: number[]) =>
+    apiRequest<Record<number, BookingSummary>>('GET', `/events/booking-summaries?ids=${ids.join(',')}`),
 
   /**
    * `requestKey` identifies one booking attempt: sending it again (a retry after a lost

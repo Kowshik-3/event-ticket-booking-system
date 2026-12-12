@@ -10,7 +10,7 @@ async function fillCreateForm(user: ReturnType<typeof userEvent.setup>) {
   await user.selectOptions(screen.getByLabelText('Category'), 'sports');
   await user.type(screen.getByLabelText('Name'), 'Rock Night');
   await user.type(screen.getByLabelText('Venue'), 'Arena, Mumbai');
-  await user.type(screen.getByLabelText('Starts at'), '2030-05-01T19:30');
+  await user.type(screen.getByLabelText('Starts at (IST)'), '2030-05-01T19:30');
   await user.type(screen.getByLabelText('Price (₹)'), '1499.5');
   await user.clear(screen.getByLabelText('Seats'));
   await user.type(screen.getByLabelText('Seats'), '120');
@@ -31,7 +31,7 @@ describe('EventForm', () => {
       name: 'Rock Night',
       venue: 'Arena, Mumbai',
       description: '',
-      startsAt: new Date('2030-05-01T19:30').toISOString(),
+      startsAt: '2030-05-01T14:00:00.000Z', // 19:30 IST, whatever the browser's time zone (TB-23)
       price: 1499.5,
       seatsAvailable: 120,
     });

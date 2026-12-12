@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import type { TicketEvent } from '../api/types';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { formatPrice, hasStarted, seatsNote } from '../lib/format';
@@ -21,6 +22,9 @@ export function EventCard({
 }) {
   const blocker = bookingBlocker(event, now);
   const seats = seatsNote(event.seatsAvailable);
+  const [expanded, setExpanded] = useState(false);
+  const descriptionId = useId();
+  const longDescription = isLongDescription(event.description);
 
   return (
     <article className="card flex overflow-hidden shadow-sm transition-shadow hover:shadow-md" aria-label={event.name}>
@@ -38,7 +42,30 @@ export function EventCard({
           <p className="text-sm text-muted">{event.venue}</p>
         </div>
 
-        {event.description && <p className="line-clamp-2 text-sm text-ink/80">{event.description}</p>}
+        {/* TB-10: the full description is always available: short ones show whole, long
+            ones open with "Show full description". Line breaks are kept. */}
+        {event.description && (
+          <div>
+            <p
+              id={descriptionId}
+              className={`text-sm whitespace-pre-line text-ink/80 ${longDescription && !expanded ? 'line-clamp-3' : ''}`}
+            >
+              {event.description}
+            </p>
+            {longDescription && (
+              <button
+                type="button"
+                className="btn-link mt-1 cursor-pointer text-xs"
+                aria-expanded={expanded}
+                aria-controls={descriptionId}
+                aria-label={`${expanded ? 'Show less' : 'Show full description'} of ${event.name}`}
+                onClick={() => setExpanded((open) => !open)}
+              >
+                {expanded ? 'Show less' : 'Show full description'}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="mt-auto flex flex-wrap items-end justify-between gap-3 border-t border-dashed border-line pt-3">
           <div>
@@ -58,6 +85,11 @@ export function EventCard({
       </div>
     </article>
   );
+}
+
+/** Long enough that three lines may cut it off (or has its own line breaks). */
+export function isLongDescription(text: string): boolean {
+  return text.length > 160 || text.split('\n').length > 3;
 }
 
 /** Grey pulsing placeholder shown while events load. */

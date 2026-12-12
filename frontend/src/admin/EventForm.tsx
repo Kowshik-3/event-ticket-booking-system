@@ -4,7 +4,7 @@ import { CATEGORIES, type Category, type EventDetailsInput, type EventInput, typ
 import { useDialogGuard } from '../components/Dialog';
 import { Alert, Field } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
-import { fromLocalInputValue, toLocalInputValue } from '../lib/format';
+import { fromIstInputValue, toIstInputValue } from '../lib/format';
 import { useFocusFirstInvalid } from '../lib/hooks';
 
 interface FormValues {
@@ -26,7 +26,7 @@ const valuesFrom = (event?: TicketEvent): FormValues => ({
   name: event?.name ?? '',
   venue: event?.venue ?? '',
   description: event?.description ?? '',
-  startsAt: event ? toLocalInputValue(event.startsAt) : '',
+  startsAt: event ? toIstInputValue(event.startsAt) : '',
   price: event ? String(event.price) : '',
   seatsAvailable: '100',
 });
@@ -60,7 +60,7 @@ function validate(values: FormValues, isCreate: boolean, dateChanged: boolean): 
   if (!values.venue.trim()) errors.venue = 'Venue is required';
   else if (values.venue.trim().length > 120) errors.venue = 'Venue must be at most 120 characters';
   if (values.description.trim().length > 2000) errors.description = 'Description must be at most 2000 characters';
-  const startsAt = fromLocalInputValue(values.startsAt);
+  const startsAt = fromIstInputValue(values.startsAt);
   if (!startsAt) errors.startsAt = 'Pick a date and time';
   else if ((isCreate || dateChanged) && new Date(startsAt).getTime() <= Date.now()) errors.startsAt = 'Event date must be in the future';
   const price = Number(values.price);
@@ -125,7 +125,7 @@ export function EventForm({
       name: values.name.trim(),
       venue: values.venue.trim(),
       description: values.description.trim(),
-      startsAt: fromLocalInputValue(values.startsAt)!,
+      startsAt: fromIstInputValue(values.startsAt)!,
       price: Number(values.price),
       seatsAvailable: Number(values.seatsAvailable),
     };
@@ -236,7 +236,7 @@ export function EventForm({
           />
         </Field>
       </div>
-      <Field label="Starts at" htmlFor="startsAt" error={errors.startsAt} required>
+      <Field label="Starts at (IST)" htmlFor="startsAt" error={errors.startsAt} required>
         <input
           id="startsAt"
           type="datetime-local"

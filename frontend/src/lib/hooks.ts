@@ -44,3 +44,18 @@ export function useDocumentTitle(title: string): void {
     };
   }, [title]);
 }
+
+/** Whether a CSS media query matches, kept up to date (false without matchMedia, e.g. in tests). */
+export function useMediaQuery(query: string, fallback = false): boolean {
+  const get = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : fallback);
+  const [matches, setMatches] = useState(get);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const list = window.matchMedia(query);
+    const onChange = () => setMatches(list.matches);
+    onChange();
+    list.addEventListener('change', onChange);
+    return () => list.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}

@@ -5,8 +5,15 @@ import { api } from '../api/endpoints';
 import type { Booking } from '../api/types';
 import { useToast } from '../components/Toast';
 import { Alert, CategoryTag, DateStub, ErrorPanel } from '../components/ui';
-import { bookingRef, formatDate, formatPrice, hasStarted, pluralize } from '../lib/format';
+import { bookingRef, formatDateTime, formatPrice, hasStarted, pluralize } from '../lib/format';
 import { useDocumentTitle, useNow } from '../lib/hooks';
+
+/** Status badges: text and an icon, so the state doesn't depend on colour (TB-26). */
+const STATUS = {
+  confirmed: { label: 'CONFIRMED', icon: '✓', spoken: 'confirmed', className: 'bg-emerald-100 text-emerald-800' },
+  past: { label: 'EVENT OVER', icon: '•', spoken: 'confirmed, event over', className: 'bg-line text-ink' },
+  cancelled: { label: 'CANCELLED', icon: '✕', spoken: 'cancelled', className: 'bg-red-100 text-red-800' },
+} as const;
 
 /** A booking can be cancelled while it is confirmed and its event hasn't started. */
 export const canCancel = (booking: Booking, now: Date) =>
@@ -158,6 +165,8 @@ export function BookingTicket({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelled = booking.status === 'cancelled';
+  const over = !cancelled && hasStarted(booking.event.startsAt, now);
+  const status = cancelled ? STATUS.cancelled : over ? STATUS.past : STATUS.confirmed;
   const eventName = booking.event.name;
   // Focus (TB-20): into the question when it opens ("Keep it", the safe choice), back to
   // "Cancel booking" when kept, and onto the ticket itself once cancelled.
@@ -217,28 +226,39 @@ export function BookingTicket({
       data-booking-id={booking.id}
       tabIndex={-1}
       className="card flex overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      aria-label={`Booking ${bookingRef(booking.id)}: ${eventName}, ${cancelled ? 'cancelled' : 'confirmed'}`}
+      aria-label={`Booking ${bookingRef(booking.id)}: ${eventName}, ${status.spoken}`}
     >
       <DateStub startsAt={booking.event.startsAt} muted={cancelled} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <CategoryTag category={booking.event.category} />
-            <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest ${
-                cancelled ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
-              }`}
-            >
-              {cancelled ? 'CANCELLED' : 'CONFIRMED'}
+            <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest ${status.className}`}>
+              <span aria-hidden="true">{status.icon}</span>
+              <span>{status.label}</span>
             </span>
           </div>
           <h3 className={`font-display text-lg font-semibold ${cancelled ? 'text-muted line-through' : ''}`}>
             {booking.event.name}
           </h3>
           <p className="text-sm text-muted">{booking.event.venue}</p>
-          <p className="mt-1 font-mono text-[11px] text-muted">
-            {bookingRef(booking.id)} · booked {formatDate(booking.bookedAt)}
-          </p>
+          {/* Booking history (TB-26): when it was made and, if so, when it was cancelled, in IST. */}
+          <dl className="mt-1 font-mono text-[11px] text-muted">
+            <div>
+              <dt className="sr-only">Reference</dt>
+              <dd>{bookingRef(booking.id)}</dd>
+            </div>
+            <div className="flex gap-1">
+              <dt>Booked</dt>
+              <dd>{formatDateTime(booking.bookedAt)}</dd>
+            </div>
+            {cancelled && booking.cancelledAt && (
+              <div className="flex gap-1 font-semibold text-red-800">
+                <dt>Cancelled</dt>
+                <dd>{formatDateTime(booking.cancelledAt)}</dd>
+              </div>
+            )}
+          </dl>
         </div>
 
         <div className="flex flex-col gap-2 border-t border-dashed border-line pt-3 sm:items-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">

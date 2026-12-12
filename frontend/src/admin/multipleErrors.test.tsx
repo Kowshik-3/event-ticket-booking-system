@@ -19,7 +19,7 @@ async function fill(user: ReturnType<typeof userEvent.setup>, values: Record<str
   }
 }
 
-const VALID = { Code: 'ROCK-1', Name: 'Rock Night', Venue: 'Arena', 'Starts at': '2031-05-01T19:30', 'Price (₹)': '500', Seats: '100' };
+const VALID = { Code: 'ROCK-1', Name: 'Rock Night', Venue: 'Arena', 'Starts at (IST)': '2031-05-01T19:30', 'Price (₹)': '500', Seats: '100' };
 
 describe('ApiError.fieldErrorsFor', () => {
   it('maps details to readable messages per field and flags unknown fields', () => {
@@ -41,7 +41,7 @@ describe('event form', () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(<EventForm onSubmit={onSubmit} onCancel={vi.fn()} />);
-    await fill(user, { ...VALID, Code: '!', Venue: '', 'Starts at': '2020-01-01T10:00', 'Price (₹)': '10.555', Seats: '2000000' });
+    await fill(user, { ...VALID, Code: '!', Venue: '', 'Starts at (IST)': '2020-01-01T10:00', 'Price (₹)': '10.555', Seats: '2000000' });
     await user.click(screen.getByRole('button', { name: 'Create event' }));
 
     for (const message of [

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../api/endpoints';
 import { CATEGORIES, type Booking, type SearchParams, type TicketEvent } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
@@ -8,7 +8,7 @@ import { EventCard, EventCardSkeleton } from '../components/EventCard';
 import { useToast } from '../components/Toast';
 import { ErrorPanel } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
-import { firstName, localDayBoundary, pluralize } from '../lib/format';
+import { firstName, istDayBoundary, pluralize } from '../lib/format';
 import { useDocumentTitle, useNow } from '../lib/hooks';
 
 export interface Filters {
@@ -24,13 +24,13 @@ export const EMPTY_FILTERS: Filters = { q: '', category: '', from: '', to: '', m
 
 export const hasFilters = (filters: Filters) => Object.values(filters).some((value) => value.trim() !== '');
 
-/** Dates from the date pickers are local days; the API gets exact UTC boundaries. */
+/** Dates from the date pickers are IST days; the API gets exact UTC boundaries. */
 export function toSearchParams(filters: Filters): SearchParams {
   return {
     q: filters.q.trim() || undefined,
     category: filters.category || undefined,
-    from: localDayBoundary(filters.from, 'start'),
-    to: localDayBoundary(filters.to, 'end'),
+    from: istDayBoundary(filters.from, 'start'),
+    to: istDayBoundary(filters.to, 'end'),
     minPrice: filters.minPrice.trim() || undefined,
     maxPrice: filters.maxPrice.trim() || undefined,
   };
@@ -171,6 +171,10 @@ export function EventsPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [booking, setBooking] = useState<TicketEvent | null>(null);
   const latestRequest = useRef(0);
+  // A request for new filters is running while earlier results stay on screen (TB-16).
+  const [updating, setUpdating] = useState(false);
+  // Phones: dates and prices fold away under one button (TB-22). Values stay in the inputs.
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
 
   useEffect(() => {
     // Invalid filters are shown as field errors and never sent: the current results stay.
@@ -181,13 +185,17 @@ export function EventsPage() {
     const params = toSearchParams(debouncedFilters);
     const query = JSON.stringify(filtered ? params : {});
     const request = filtered ? api.searchEvents(params) : api.listEvents();
+    setUpdating(true);
 
     request
       .then((events) => {
-        if (requestId === latestRequest.current) setState({ events, error: null, query });
+        if (requestId !== latestRequest.current) return;
+        setState({ events, error: null, query });
+        setUpdating(false);
       })
       .catch((error: unknown) => {
         if (requestId !== latestRequest.current) return;
+        setUpdating(false);
         // A failed request keeps the results already on screen (marked as earlier results when
         // they were for other filters) next to the error and Try again.
         setState((current) => ({ events: current.events ?? [], error, query: current.query }));
@@ -197,6 +205,7 @@ export function EventsPage() {
   const update = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtered = hasFilters(filters);
   const loading = state.events === null;
+  const activeMoreFilters = (['from', 'to', 'minPrice', 'maxPrice'] as const).filter((key) => filters[key].trim() !== '').length;
   const errors = validateFilters(filters);
   const invalid = Object.keys(errors).length > 0;
   const currentQuery = JSON.stringify(filtered ? toSearchParams(filters) : {});
@@ -235,8 +244,9 @@ export function EventsPage() {
     setBooking(null);
     notify(
       replayed
-        ? `Your earlier booking of ${pluralize(result.tickets, 'ticket')} for ${result.event.name} had already gone through, so no new booking was made. See it under My bookings; book again if you want more.`
-        : `Booked ${pluralize(result.tickets, 'ticket')} for ${result.event.name}. See them under My bookings.`,
+        ? `Your earlier booking of ${pluralize(result.tickets, 'ticket')} for ${result.event.name} had already gone through, so no new booking was made. Book again if you want more.`
+        : `Booked ${pluralize(result.tickets, 'ticket')} for ${result.event.name}.`,
+      { link: { to: '/bookings', label: 'View in My bookings' } },
     );
     setRefreshKey((key) => key + 1);
   }
@@ -263,7 +273,7 @@ export function EventsPage() {
           />
         </div>
 
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Category">
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0" role="group" aria-label="Category">
           <button
             type="button"
             aria-pressed={filters.category === ''}
@@ -285,7 +295,21 @@ export function EventsPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <button
+          type="button"
+          className="btn-secondary justify-between sm:hidden"
+          aria-expanded={moreFiltersOpen || invalid}
+          aria-controls="more-filters"
+          onClick={() => setMoreFiltersOpen((open) => !open)}
+        >
+          <span>
+            Dates and prices
+            {activeMoreFilters > 0 && <span className="ml-1 font-mono text-xs">({activeMoreFilters} set)</span>}
+          </span>
+          <span aria-hidden="true">{moreFiltersOpen || invalid ? '▴' : '▾'}</span>
+        </button>
+
+        <div id="more-filters" className={`${moreFiltersOpen || invalid ? 'grid' : 'hidden'} grid-cols-2 gap-3 sm:grid md:grid-cols-4`}>
           <div>
             <label htmlFor="from" className="field-label">
               From
@@ -335,11 +359,20 @@ export function EventsPage() {
             {fieldError('maxPrice')}
           </div>
         </div>
+        <p className={`${moreFiltersOpen || invalid ? 'block' : 'hidden'} text-xs text-muted sm:block`}>
+          Dates and times are Indian Standard Time (IST).
+        </p>
       </section>
 
       <div className="mt-6 mb-3 flex min-h-6 items-center gap-3 text-sm text-muted" aria-live="polite">
         {invalid && <span>Fix the highlighted filters to update the results.</span>}
-        {!invalid && !loading && state.error == null && (
+        {!invalid && updating && !loading && (
+          <span className="inline-flex items-center gap-2" role="status">
+            <span className="h-3 w-3 animate-spin rounded-full border-2 border-muted border-t-transparent motion-reduce:animate-none" aria-hidden="true" />
+            Updating results…
+          </span>
+        )}
+        {!invalid && !updating && !loading && state.error == null && (
           <span data-testid="result-count">
             {filtered
               ? `${pluralize(state.events!.length, 'event')} ${state.events!.length === 1 ? 'matches' : 'match'}`
@@ -368,14 +401,31 @@ export function EventsPage() {
           ))}
         </div>
       ) : state.events!.length === 0 ? (
-        state.error == null && (
+        state.error == null &&
+        !updating &&
+        (state.query !== '{}' ? (
+          // Some filters are set: the events exist, they just don't match.
           <div className="rounded-xl border-2 border-dashed border-line px-6 py-16 text-center">
-            <p className="font-display text-xl">Nothing on that matches.</p>
-            <p className="mt-1 text-sm text-muted">Try a different search or clear the filters.</p>
+            <p className="font-display text-xl">Nothing matches your search.</p>
+            <p className="mt-1 text-sm text-muted">Try other words, a wider date range or price, or clear the filters.</p>
+            <button type="button" className="btn-secondary mt-5" onClick={() => setFilters(EMPTY_FILTERS)}>
+              Clear filters
+            </button>
           </div>
-        )
+        ) : (
+          // No filters and still nothing: there really are no upcoming events.
+          <div className="rounded-xl border-2 border-dashed border-line px-6 py-16 text-center">
+            <p className="font-display text-xl">No events coming up yet.</p>
+            <p className="mt-1 text-sm text-muted">New events appear here as soon as they're announced. Check back soon.</p>
+            {user?.role === 'admin' && (
+              <Link to="/admin" className="btn-primary mt-5">
+                Create an event
+              </Link>
+            )}
+          </div>
+        ))
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2" aria-busy={updating || undefined}>
           {state.events!.map((event) => (
             <EventCard key={event.id} event={event} now={now} onBook={setBooking} />
           ))}

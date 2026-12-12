@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/endpoints';
-import type { EventDetailsInput, EventInput, TicketEvent } from '../api/types';
+import type { BookingSummary, EventDetailsInput, EventInput, TicketEvent } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { CategoryTag, ErrorPanel } from '../components/ui';
-import { formatDateTime, formatPrice, hasStarted } from '../lib/format';
-import { useDocumentTitle, useNow } from '../lib/hooks';
+import { formatDateTime, formatPrice, hasStarted, pluralize } from '../lib/format';
+import { useDocumentTitle, useMediaQuery, useNow } from '../lib/hooks';
 import { AddSeatsDialog, DeleteEventDialog } from './AdminDialogs';
 import { EventForm } from './EventForm';
 
@@ -25,16 +25,31 @@ export function AdminPage() {
   const [events, setEvents] = useState<TicketEvent[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [updating, setUpdating] = useState(false);
+  // One layout at a time: cards below 768px, the table from there (TB-15).
+  const wide = useMediaQuery('(min-width: 768px)', true);
+  // Booked seats per event (TB-15). Optional: if it can't be loaded the list still works.
+  const [summaries, setSummaries] = useState<Record<number, BookingSummary> | null>(null);
 
   const load = useCallback(async () => {
+    setUpdating(true);
     try {
       const list = includePast ? await api.searchEvents({ includePast: 'true' }) : await api.listEvents();
       setEvents(list);
       setError(null);
+      const ids = list.map((event) => event.id).slice(0, 100);
+      // Kept apart from the list: a failure here only hides the "Booked" figures.
+      if (ids.length) {
+        Promise.resolve()
+          .then(() => api.bookingSummaries(ids))
+          .then(setSummaries, () => setSummaries(null));
+      }
     } catch (err) {
       // A failed reload keeps the table as it was; a failed first load shows no rows
       // (never "No events yet", which would be wrong).
       setError(err);
+    } finally {
+      setUpdating(false);
     }
   }, [includePast]);
 
@@ -110,80 +125,85 @@ export function AdminPage() {
         </div>
       )}
 
-      <div className="card mt-6 overflow-x-auto">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="border-b border-line font-mono text-[11px] tracking-widest text-muted uppercase">
-            <tr>
-              <th className="px-4 py-3 font-semibold">Event</th>
-              <th className="px-4 py-3 font-semibold">When</th>
-              <th className="px-4 py-3 text-right font-semibold">Price</th>
-              <th className="px-4 py-3 text-right font-semibold">Seats left</th>
-              <th className="px-4 py-3 text-right font-semibold">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {events === null ? (
+      <p className="mt-6 min-h-5 text-sm text-muted" aria-live="polite">
+        {updating && events !== null ? 'Updating the list…' : ''}
+      </p>
+
+      {events === null ? (
+        <div className="card mt-2 px-4 py-10 text-center text-muted" aria-busy={error == null}>
+          {error == null ? 'Loading events…' : "Events couldn't be loaded."}
+        </div>
+      ) : events.length === 0 ? (
+        <div className="mt-2 rounded-xl border-2 border-dashed border-line px-6 py-12 text-center">
+          <p className="font-display text-xl">{includePast ? 'No events yet.' : 'No upcoming events yet.'}</p>
+          <p className="mt-1 text-sm text-muted">
+            {includePast
+              ? 'Create the first one with “+ New event”.'
+              : 'Create one with “+ New event”, or tick “Include past events” to see older ones.'}
+          </p>
+        </div>
+      ) : !wide ? (
+        // Phones and small tablets (TB-15): one card per event, actions always on screen.
+        <ul className="mt-2 flex flex-col gap-3" aria-label="Events">
+          {events.map((event) => {
+            const past = hasStarted(event.startsAt, now);
+            return (
+              <li key={event.id} className={`card p-4 ${past ? 'bg-paper/60' : ''}`}>
+                <EventHeading event={event} past={past} />
+                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-xs">
+                  <dt className="text-muted">When</dt>
+                  <dd>{formatDateTime(event.startsAt)}</dd>
+                  <dt className="text-muted">Price</dt>
+                  <dd>{formatPrice(event.price)}</dd>
+                  <dt className="text-muted">Booked</dt>
+                  <dd>{bookedText(summaries?.[event.id])}</dd>
+                  <dt className="text-muted">Seats left</dt>
+                  <dd>{seatsLeft(event)}</dd>
+                </dl>
+                <EventActions event={event} onOpen={setDialog} className="mt-4 grid grid-cols-3 gap-2" />
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        // From 768px: the table.
+        <div className="card mt-2 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Events, with booked seats and actions</caption>
+            <thead className="border-b border-line font-mono text-[11px] tracking-widest text-muted uppercase">
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
-                  {error == null ? 'Loading events…' : "Events couldn't be loaded."}
-                </td>
+                <th scope="col" className="px-4 py-3 font-semibold">Event</th>
+                <th scope="col" className="px-4 py-3 font-semibold">When</th>
+                <th scope="col" className="px-4 py-3 text-right font-semibold">Price</th>
+                <th scope="col" className="px-4 py-3 text-right font-semibold">Booked</th>
+                <th scope="col" className="px-4 py-3 text-right font-semibold">Seats left</th>
+                <th scope="col" className="px-4 py-3 text-right font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
-            ) : events.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
-                  No events yet. Create the first one with “+ New event”.
-                </td>
-              </tr>
-            ) : (
-              events.map((event) => {
+            </thead>
+            <tbody>
+              {events.map((event) => {
                 const past = hasStarted(event.startsAt, now);
                 return (
                   <tr key={event.id} className={`border-b border-dashed border-line last:border-0 ${past ? 'bg-paper/60' : ''}`}>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <CategoryTag category={event.category} />
-                        <span className="font-mono text-[11px] text-muted">{event.code}</span>
-                        {past && <span className="font-mono text-[10px] text-muted uppercase">· past</span>}
-                      </div>
-                      <p className="mt-1 font-semibold">{event.name}</p>
-                      <p className="text-xs text-muted">{event.venue}</p>
+                      <EventHeading event={event} past={past} />
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{formatDateTime(event.startsAt)}</td>
+                    <td className="px-4 py-3 font-mono text-xs lg:whitespace-nowrap">{formatDateTime(event.startsAt)}</td>
                     <td className="px-4 py-3 text-right font-mono">{formatPrice(event.price)}</td>
-                    <td className="px-4 py-3 text-right font-mono">
-                      {event.seatsAvailable === 0 ? (
-                        <span className="font-semibold text-accent">Sold out</span>
-                      ) : (
-                        event.seatsAvailable.toLocaleString('en-IN')
-                      )}
-                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-xs">{bookedText(summaries?.[event.id])}</td>
+                    <td className="px-4 py-3 text-right font-mono">{seatsLeft(event)}</td>
                     <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1 whitespace-nowrap">
-                        <button type="button" className="btn-secondary px-2.5 py-1" onClick={() => setDialog({ kind: 'edit', event })} aria-label={`Edit ${event.name}`}>
-                          Edit
-                        </button>
-                        <button type="button" className="btn-secondary px-2.5 py-1" onClick={() => setDialog({ kind: 'seats', event })} aria-label={`Add seats to ${event.name}`}>
-                          + Seats
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary px-2.5 py-1 text-red-700 hover:border-red-700"
-                          onClick={() => setDialog({ kind: 'delete', event })}
-                          aria-label={`Delete ${event.name}`}
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      <EventActions event={event} onOpen={setDialog} className="flex flex-wrap justify-end gap-1 lg:flex-nowrap" />
                     </td>
                   </tr>
                 );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {dialog?.kind === 'create' && (
         <Dialog title="New event" onClose={close} wide>
@@ -215,6 +235,63 @@ export function AdminPage() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function EventHeading({ event, past }: { event: TicketEvent; past: boolean }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <CategoryTag category={event.category} />
+        <span className="font-mono text-[11px] text-muted">{event.code}</span>
+        {past && <span className="font-mono text-[10px] text-muted uppercase">· past</span>}
+      </div>
+      <p className="mt-1 font-semibold">{event.name}</p>
+      <p className="text-xs text-muted">{event.venue}</p>
+    </>
+  );
+}
+
+function seatsLeft(event: TicketEvent) {
+  return event.seatsAvailable === 0 ? (
+    <span className="font-semibold text-accent">Sold out</span>
+  ) : (
+    event.seatsAvailable.toLocaleString('en-IN')
+  );
+}
+
+/** "12 seats (3 bookings)" confirmed, or "—" while the counts are unknown. */
+function bookedText(summary: BookingSummary | undefined): string {
+  if (!summary) return '—';
+  return `${pluralize(summary.confirmedTickets, 'seat')} (${pluralize(summary.confirmed, 'booking')})`;
+}
+
+function EventActions({
+  event,
+  onOpen,
+  className,
+}: {
+  event: TicketEvent;
+  onOpen: (state: DialogState) => void;
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      <button type="button" className="btn-secondary px-2.5 py-1" onClick={() => onOpen({ kind: 'edit', event })} aria-label={`Edit ${event.name}`}>
+        Edit
+      </button>
+      <button type="button" className="btn-secondary px-2.5 py-1" onClick={() => onOpen({ kind: 'seats', event })} aria-label={`Add seats to ${event.name}`}>
+        + Seats
+      </button>
+      <button
+        type="button"
+        className="btn-secondary px-2.5 py-1 text-red-700 hover:border-red-700"
+        onClick={() => onOpen({ kind: 'delete', event })}
+        aria-label={`Delete ${event.name}`}
+      >
+        Delete
+      </button>
     </div>
   );
 }

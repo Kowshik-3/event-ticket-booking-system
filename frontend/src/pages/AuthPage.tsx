@@ -105,15 +105,17 @@ export function AuthPage({ mode }: { mode: Mode }) {
             clicks.
           </p>
         </div>
-        <div className="relative h-40" aria-hidden="true">
+        {/* TB-28: placed relative to the panel (the last one pinned to its right edge), so
+            nothing is cut off at 1024px and the layout scales up to wide screens. */}
+        <div className="relative h-44 w-full max-w-xl" aria-hidden="true" data-testid="login-artwork">
           {[
-            { text: 'ROW F · SEAT 12', className: 'left-0 top-8 -rotate-6 bg-accent text-white' },
-            { text: 'ADMIT ONE', className: 'left-40 top-0 rotate-3 bg-card text-ink' },
-            { text: 'GATE 3 · 7:30 PM', className: 'left-72 top-16 -rotate-2 bg-amber-300 text-ink' },
+            { text: 'ROW F · SEAT 12', className: 'left-0 top-10 -rotate-6 bg-accent text-white' },
+            { text: 'ADMIT ONE', className: 'left-[36%] top-0 rotate-3 bg-card text-ink' },
+            { text: 'GATE 3 · 7:30 PM', className: 'right-1 top-24 -rotate-2 bg-amber-300 text-ink' },
           ].map((ticket) => (
             <span
               key={ticket.text}
-              className={`absolute rounded-md border-2 whitespace-nowrap border-dashed border-ink/30 px-4 py-2 font-mono text-sm font-semibold tracking-widest shadow-lg ${ticket.className}`}
+              className={`absolute rounded-md border-2 whitespace-nowrap border-dashed border-ink/30 px-3 py-2 font-mono text-xs font-semibold tracking-widest shadow-lg xl:px-4 xl:text-sm ${ticket.className}`}
             >
               {ticket.text}
             </span>

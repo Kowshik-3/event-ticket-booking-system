@@ -1,4 +1,4 @@
-/** Formatting helpers. Times arrive in UTC and are shown in the browser's time zone. */
+/** Formatting helpers. Times arrive in UTC and are shown in Indian Standard Time. */
 
 const wholeRupees = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -18,6 +18,31 @@ export function formatPrice(amount: number): string {
   return Number.isInteger(amount) ? wholeRupees.format(amount) : rupeesAndPaise.format(amount);
 }
 
+/**
+ * Times (TB-23). The API stores and sends UTC; the app always shows Indian Standard Time,
+ * labelled "IST", whatever the visitor's own time zone. IST is UTC+05:30 all year (no
+ * daylight saving), so converting is exact arithmetic.
+ */
+export const TIME_ZONE = 'Asia/Kolkata';
+export const TIME_ZONE_LABEL = 'IST';
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+/** The IST wall-clock time as a Date whose UTC fields hold it (use getUTC* on the result). */
+function istFields(iso: string | Date): Date {
+  return new Date(new Date(iso).getTime() + IST_OFFSET_MS);
+}
+
+const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const titleCase = (word: string) => word[0] + word.slice(1).toLowerCase();
+
+/** "8:00 pm" in IST. */
+function istTime(iso: string | Date): string {
+  const d = istFields(iso);
+  const hours = d.getUTCHours();
+  return `${hours % 12 === 0 ? 12 : hours % 12}:${pad(d.getUTCMinutes())} ${hours < 12 ? 'am' : 'pm'}`;
+}
+
 export interface DateStubParts {
   weekday: string;
   day: string;
@@ -25,32 +50,27 @@ export interface DateStubParts {
   time: string;
 }
 
-/** Pieces for the "ticket stub" date block: FRI · 12 · DEC · 8:00 pm. */
+/** Pieces for the "ticket stub" date block, in IST: FRI · 12 · DEC · 8:00 pm. */
 export function dateStubParts(iso: string): DateStubParts {
-  const date = new Date(iso);
+  const d = istFields(iso);
   return {
-    weekday: date.toLocaleDateString('en-IN', { weekday: 'short' }).toUpperCase(),
-    day: String(date.getDate()),
-    month: date.toLocaleDateString('en-IN', { month: 'short' }).toUpperCase(),
-    time: date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }),
+    weekday: WEEKDAYS[d.getUTCDay()]!,
+    day: String(d.getUTCDate()),
+    month: MONTHS[d.getUTCMonth()]!,
+    time: istTime(iso),
   };
 }
 
-/** e.g. "Fri, 12 Dec 2026, 8:00 pm". */
+/** e.g. "Fri, 12 Dec 2026, 8:00 pm IST". */
 export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('en-IN', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const d = istFields(iso);
+  return `${titleCase(WEEKDAYS[d.getUTCDay()]!)}, ${formatDate(iso)}, ${istTime(iso)} ${TIME_ZONE_LABEL}`;
 }
 
-/** e.g. "12 Dec 2026". */
+/** e.g. "12 Dec 2026" (the IST date). */
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const d = istFields(iso);
+  return `${d.getUTCDate()} ${titleCase(MONTHS[d.getUTCMonth()]!)} ${d.getUTCFullYear()}`;
 }
 
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
@@ -77,27 +97,31 @@ export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? fullName;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** ISO → value for <input type="datetime-local"> in local time. */
-export function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** ISO → value for <input type="datetime-local">, as IST wall-clock time. */
+export function toIstInputValue(iso: string): string {
+  const d = istFields(iso);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
-/** <input type="datetime-local"> value (local time) → ISO in UTC, or null if empty/invalid. */
-export function fromLocalInputValue(value: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+/** <input type="datetime-local"> value, read as IST → ISO in UTC, or null if empty/invalid. */
+export function fromIstInputValue(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) return null;
+  const date = new Date(`${value.length === 16 ? `${value}:00` : value}+05:30`);
+  return Number.isNaN(date.getTime()) || toIstInputValue(date.toISOString()) !== value.slice(0, 16) ? null : date.toISOString();
 }
 
-/** <input type="date"> value → ISO at the start or end of that local day. */
-export function localDayBoundary(value: string, edge: 'start' | 'end'): string | undefined {
-  if (!value) return undefined;
-  const [year, month, day] = value.split('-').map(Number);
-  if (!year || !month || !day) return undefined;
-  const date =
-    edge === 'start' ? new Date(year, month - 1, day, 0, 0, 0, 0) : new Date(year, month - 1, day, 23, 59, 59, 999);
-  return date.toISOString();
+/** <input type="date"> value → ISO at the start or end of that day in IST. */
+export function istDayBoundary(value: string, edge: 'start' | 'end'): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = new Date(`${value}T${edge === 'start' ? '00:00:00.000' : '23:59:59.999'}+05:30`);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/** Today's date in IST as YYYY-MM-DD. */
+export function istToday(now: Date = new Date()): string {
+  return toIstInputValue(now.toISOString()).slice(0, 10);
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
 }

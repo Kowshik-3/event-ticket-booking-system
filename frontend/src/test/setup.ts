@@ -1,6 +1,11 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, vi } from 'vitest';
 
+// TEST_TZ=America/Los_Angeles npm test runs the suite as if the browser were in another
+// time zone (setting TZ itself is ignored by Node on Windows; assigning it here works).
+const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
+if (env?.TEST_TZ) env.TZ = env.TEST_TZ;
+
 /**
  * Node 25+ defines its own global `localStorage`, which hides jsdom's and is
  * unusable without `--localstorage-file`. Tests get a simple in-memory Storage.

@@ -76,7 +76,7 @@ describe('EventsPage', () => {
     slowSearch.resolve([]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByText('3 events coming up')).toBeInTheDocument();
-    expect(screen.queryByText('Nothing on that matches.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing matches your search.')).not.toBeInTheDocument();
   });
 
   it('shows the empty state when nothing matches (E22)', async () => {
@@ -87,7 +87,7 @@ describe('EventsPage', () => {
 
     await user.type(screen.getByLabelText('Search events'), 'opera');
 
-    expect(await screen.findByText('Nothing on that matches.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing matches your search.')).toBeInTheDocument();
     expect(screen.getByText('0 events match')).toBeInTheDocument();
   });
 
@@ -112,16 +112,16 @@ describe('EventsPage', () => {
     await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     expect(
-      await screen.findByText('Booked 2 tickets for Kolkata Derby. See them under My bookings.'),
+      await screen.findByText('Booked 2 tickets for Kolkata Derby.', { exact: false }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Sold out: Kolkata Derby' })).toBeDisabled();
   });
 
-  it('turns date filters into local-day boundaries', () => {
+  it('turns date filters into whole IST days, in any browser time zone (TB-23)', () => {
     const params = toSearchParams({ ...EMPTY_FILTERS, from: '2030-05-01', to: '2030-05-02', maxPrice: '1000' });
-    expect(new Date(params.from!).getHours()).toBe(0);
-    expect(new Date(params.to!).getHours()).toBe(23);
+    expect(params.from).toBe('2030-04-30T18:30:00.000Z'); // 00:00 IST on 1 May
+    expect(params.to).toBe('2030-05-02T18:29:59.999Z'); // 23:59:59.999 IST on 2 May
     expect(params.maxPrice).toBe('1000');
     expect(params.q).toBeUndefined();
   });

@@ -347,6 +347,17 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ---
 
+## Times, descriptions, lists and notifications
+
+- **Indian Standard Time**: the API stores and returns UTC. The app always shows IST and labels it ("Sat, 12 Dec 2026, 8:00 pm IST", and "IST" on each date stub), whatever the visitor's time zone. The admin's "Starts at (IST)" field and the date filters are read as IST too (a filter day runs 00:00 to 23:59:59.999 IST). IST has no daylight saving, so conversion is exact. An event edited without touching its time keeps the same stored instant. The seed script sets sample events at IST times even on a UTC server. `TEST_TZ=America/Los_Angeles npm test` runs the frontend tests as if the browser were elsewhere; they pass in UTC, Los Angeles, Kiritimati and IST.
+- **Full descriptions**: short descriptions show in full. Long ones show three lines and a "Show full description" button (with `aria-expanded`). Line breaks are kept, and the full text is always in the page for screen readers.
+- **Loading and empty states**: while a new search runs, the earlier results stay with "Updating results…". "No events coming up yet." (no filters) is different from "Nothing matches your search." (with a Clear filters button). Failed loads keep what was shown and offer Try again.
+- **Filters on phones**: below 640px, dates and prices fold under a "Dates and prices" button that shows how many are set. Their values stay applied while folded, and the panel opens by itself when one has an error. The category chips scroll sideways instead of taking three rows.
+- **Admin list**: below 768px each event is a card with Edit, + Seats and Delete always on screen; from 768px it's a table. Both show **Booked**, the confirmed seats and bookings from `GET /api/events/booking-summaries?ids=…` (admin only, at most 100 ids, one query). If the counts can't be loaded, the list still works and shows "—".
+- **Booking history**: each ticket shows when it was booked and, if cancelled, when it was cancelled, in IST. The badges are CONFIRMED ✓, EVENT OVER • and CANCELLED ✕, so the status doesn't rely on colour.
+- **Notifications**: "Booked 2 tickets for Tughlaq." comes with a working **View in My bookings** link. A notification stays while the pointer is over it or focus is inside it, then resumes from the time it had left. Escape or ✕ dismisses it, and it is announced politely.
+- **Login artwork**: the ticket stubs are placed relative to the panel, with the last one pinned to its right edge. They stay inside it at 1024, 1280 and 1440px (checked in a browser).
+
 ## Accessibility
 
 The web app aims for WCAG 2.1 AA.
@@ -448,6 +459,7 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 | POST | `/api/events` | admin | Create → 201. 400 lists every invalid field (including a past date); 409 when only the code is taken |
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |
 | DELETE | `/api/events/:id` | admin | Delete an event with no bookings → 204. Any booking (confirmed or cancelled) → 409 `{ error, bookings: { total, confirmed, cancelled, confirmedTickets } }` |
+| GET | `/api/events/booking-summaries?ids=1,2,3` | admin | `{ "1": { total, confirmed, cancelled, confirmedTickets }, … }` for up to 100 events; unknown ids get zeros |
 | GET | `/api/events/:id/booking-summary` | admin | Booking counts for an event: `{ total, confirmed, cancelled, confirmedTickets }` |
 | POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking. Optional `Idempotency-Key` header (8–100 letters, digits, `-`, `_`): repeating a request that succeeded returns the same booking with 200 instead of booking again ([details](#when-something-goes-wrong-messages-retry-and-duplicate-protection)). 1–10 tickets per booking (400 otherwise). 409 when it would take the customer past 10 tickets for the event, or there aren't enough seats |
 | POST | `/api/events/:id/add-seats` | admin | `{ "seats": 50 }` → updated event |

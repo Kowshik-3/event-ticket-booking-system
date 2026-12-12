@@ -42,3 +42,28 @@ describe('EventCard', () => {
     expect(screen.getByText('Only 2 seats left')).toHaveClass('text-accent');
   });
 });
+
+describe('full descriptions (TB-10)', () => {
+  const long = `${'A long evening of music. '.repeat(12)}\nDoors open at 7.\nNo re-entry.`;
+
+  it('a long description can be expanded and collapsed, with line breaks kept', async () => {
+    const user = userEvent.setup();
+    render(<EventCard event={makeEvent({ name: 'Raga Night', description: long })} now={new Date()} onBook={vi.fn()} />);
+    const text = screen.getByText(/A long evening of music/);
+    expect(text).toHaveClass('line-clamp-3', 'whitespace-pre-line');
+    expect(text.textContent).toBe(long); // never cut in the DOM: screen readers get all of it
+
+    const toggle = screen.getByRole('button', { name: 'Show full description of Raga Night' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', text.id);
+    await user.click(toggle);
+    expect(text).not.toHaveClass('line-clamp-3');
+    expect(screen.getByRole('button', { name: 'Show less of Raga Night' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('a short description shows whole, with no toggle', () => {
+    render(<EventCard event={makeEvent({ description: 'Short and sweet.' })} now={new Date()} onBook={vi.fn()} />);
+    expect(screen.getByText('Short and sweet.')).not.toHaveClass('line-clamp-3');
+    expect(screen.queryByRole('button', { name: /description/ })).not.toBeInTheDocument();
+  });
+});

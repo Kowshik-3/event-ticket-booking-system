@@ -304,7 +304,7 @@ describe('Admin page', () => {
 
     expect(await screen.findByText('Monsoon Jazz Evening was already deleted.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(await screen.findByText(/No events yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/No (upcoming )?events yet/)).toBeInTheDocument();
   });
 
   it('the booking check before deleting can be retried', async () => {
@@ -332,7 +332,7 @@ describe('Admin page', () => {
     await user.type(within(dialog).getByLabelText('Code'), 'NEW-1');
     await user.type(within(dialog).getByLabelText('Name'), 'New Show');
     await user.type(within(dialog).getByLabelText('Venue'), 'Hall');
-    await user.type(within(dialog).getByLabelText('Starts at'), '2031-01-01T19:00');
+    await user.type(within(dialog).getByLabelText('Starts at (IST)'), '2031-01-01T19:00');
     await user.type(within(dialog).getByLabelText(/Price/), '100');
     await user.type(within(dialog).getByLabelText(/Seats/), '10');
     await user.click(within(dialog).getByRole('button', { name: /Create event/ }));
