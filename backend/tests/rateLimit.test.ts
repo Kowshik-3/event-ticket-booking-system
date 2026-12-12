@@ -18,9 +18,9 @@ describe('auth rate limits (TB-04)', () => {
   });
   afterEach(() => ctx.close());
 
-  /** An app that trusts X-Forwarded-For, so tests can act as different clients. */
+  /** An app behind a trusted proxy on this machine (supertest connects over loopback), so tests can act as different clients. */
   const proxiedApp = (): Express =>
-    createApp({ db: ctx.db, clock: ctx.clock, jwtSecret: TEST_SECRET, bcryptRounds: 4, logger: { error: () => {} }, trustProxy: true });
+    createApp({ db: ctx.db, clock: ctx.clock, jwtSecret: TEST_SECRET, bcryptRounds: 4, logger: { error: () => {} }, trustProxy: 'loopback' });
 
   const login = (app: Express, body: { email: string; password: string }, ip?: string) => {
     const req = request(app).post('/api/auth/login');
@@ -182,12 +182,30 @@ describe('auth rate limits (TB-04)', () => {
     });
   });
 
-  describe('proxy headers', () => {
-    it('ignores X-Forwarded-For unless TRUST_PROXY is set, so a forged header cannot dodge the limit', async () => {
+  describe('proxy headers (spoofing)', () => {
+    const appTrusting = (trustProxy: false | string) =>
+      createApp({ db: ctx.db, clock: ctx.clock, jwtSecret: TEST_SECRET, bcryptRounds: 4, logger: { error: () => {} }, trustProxy });
+
+    /** Five failures, each claiming a different address, then the right password from yet another. */
+    async function spoofedAttempts(app: Express, header: (i: number) => string) {
       for (let i = 0; i < 5; i++) {
-        expect((await login(ctx.app, { email, password: 'wrong' }, `198.51.100.${i}`)).status).toBe(401);
+        expect((await login(app, { email, password: 'wrong' }, header(i))).status).toBe(401);
       }
-      expect((await login(ctx.app, { email, password: PASSWORD }, '198.51.100.99')).status).toBe(429);
+      return (await login(app, { email, password: PASSWORD }, header(99))).status;
+    }
+
+    it('ignores X-Forwarded-For by default, so a client connecting directly cannot change its address', async () => {
+      expect(await spoofedAttempts(ctx.app, (i) => `198.51.100.${i}`)).toBe(429);
+    });
+
+    it('ignores X-Forwarded-For from a connection that is not a trusted proxy (directly exposed API)', async () => {
+      // Trusts only 10.0.0.1; this test connects from 127.0.0.1, like an outside client hitting the API directly.
+      expect(await spoofedAttempts(appTrusting('10.0.0.1'), (i) => `198.51.100.${i}`)).toBe(429);
+    });
+
+    it('behind a trusted proxy, uses the address the proxy appended, not forged entries before it', async () => {
+      // The proxy appends the real client (203.0.113.7) after whatever the client sent.
+      expect(await spoofedAttempts(appTrusting('loopback'), (i) => `6.6.6.${i}, 203.0.113.7`)).toBe(429);
     });
   });
 

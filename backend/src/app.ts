@@ -33,8 +33,8 @@ export interface AppDependencies {
   staticDir?: string;
   /** Limits on login and registration attempts. Defaults to DEFAULT_AUTH_RATE_LIMITS; false turns them off. */
   authRateLimits?: AuthRateLimits | false;
-  /** Express "trust proxy" setting, so req.ip is the real client behind a reverse proxy. Off by default. */
-  trustProxy?: boolean | number | string;
+  /** Trusted reverse-proxy addresses (Express "trust proxy"), so req.ip is the real client. Off by default. */
+  trustProxy?: false | string;
 }
 
 /**

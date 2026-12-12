@@ -56,7 +56,7 @@ Primary journey: **log in → find an event → choose tickets → booking confi
 
 ## Prerequisites
 
-- **Node.js 20 or newer** (developed and tested on Node 26). `npm` comes with it.
+- **Node.js 20.19+ or 22.12+** (any later version works; developed and tested on Node 26). `npm` comes with it. The frontend's build tool (Vite 7) needs those versions; the backend alone runs on any Node 20. **Node 18 is not supported**: it reached end of life in April 2025, and better-sqlite3 and Vite no longer support it.
 - No database server is needed: SQLite runs inside the API process and stores data in `backend/data/ticketbooth.db`.
 
 ---
@@ -154,7 +154,9 @@ To serve `frontend/dist` from nginx, Caddy or a CDN instead, leave `STATIC_DIR` 
 
 If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the frontend's exact origin.
 
-Set `TRUST_PROXY` (for example `TRUST_PROXY=1` for one proxy in front of the API, or `loopback` when it runs on the same machine). Otherwise the API sees every visitor as the proxy's address, and the [login limits](#login-and-registration-limits) treat them all as one client. Don't set it when nothing sits in front of the API: clients could then fake their address with an `X-Forwarded-For` header.
+Set `TRUST_PROXY` to the proxy's address: `loopback` when it runs on the same machine, or its IP or subnet, such as `10.0.0.0/8`, or `uniquelocal` for any private network address (several, comma-separated). Otherwise the API sees every visitor as the proxy's address, and the [login limits](#login-and-registration-limits) treat them all as one client.
+
+The API only believes the `X-Forwarded-For` header when the connection really comes from one of those addresses. A client that reaches the API directly can't fake its address, even with `TRUST_PROXY` set. For that reason `TRUST_PROXY=true` and hop counts such as `TRUST_PROXY=1` are refused at startup: with those, Express believes the header from anyone who can connect. Leave `TRUST_PROXY` unset when nothing sits in front of the API.
 
 ### Production checklist
 
@@ -162,7 +164,7 @@ Set `TRUST_PROXY` (for example `TRUST_PROXY=1` for one proxy in front of the API
 - Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
 - Schedule `npm run backup:prod` (see [Database: migrations, backups and restore](#database-migrations-backups-and-restore)) and keep copies off the server. Don't copy the `.db` file by hand while the API is running: it misses data still in the `-wal` file. Run **one** API process: SQLite lives in a single file.
 - Changing `JWT_SECRET` logs everyone out.
-- Behind a reverse proxy or load balancer, set `TRUST_PROXY` so login limits apply per visitor, not to everyone at once.
+- Behind a reverse proxy or load balancer, set `TRUST_PROXY` to its address (for example `loopback`) so login limits apply per visitor, not to everyone at once.
 - Point your load balancer or uptime monitor at `GET /api/health`. It returns 503 when the database can't be queried.
 
 ### Database: migrations, backups and restore
@@ -206,7 +208,7 @@ Login and registration are rate-limited, in memory, to stop password guessing an
 
 Past a limit the API answers `429` with a `Retry-After` header and `{ "error": "Too many failed login attempts. Please wait and try again in 12 minutes.", "retryAfterSeconds": 720 }`, and the login or registration form shows that message. While an account is locked even the right password gets `429`, otherwise guessing could continue. Someone guessing from elsewhere can't lock the real user out: the account limit is per email *and* address. Malformed requests are rejected before they reach the password check and don't count.
 
-The counters live in the API process (the app runs as one process, see above) and reset when it restarts. Behind a reverse proxy, set `TRUST_PROXY` so each visitor is counted separately.
+The counters live in the API process (the app runs as one process, see above) and reset when it restarts. Behind a reverse proxy, set `TRUST_PROXY` to its address so each visitor is counted separately. A client connecting directly can't dodge the limits with a forged `X-Forwarded-For` header ([details](#alternative-reverse-proxy)).
 
 Password hashing (bcrypt, cost 10, about 0.1 s per hash) runs on worker threads, so a burst of logins doesn't stall other requests. Existing password hashes keep working.
 
@@ -228,7 +230,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 253 tests
+npm test            # 262 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -245,7 +247,7 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 13 | 253 passed | see report |
+| Backend | 13 | 262 passed | see report |
 | Frontend | 9 | 63 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
@@ -256,14 +258,14 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
 | `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
-| `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, proxy headers, memory bounds |
-| `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart |
+| `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, forged X-Forwarded-For ignored (directly and behind a proxy), memory bounds |
+| `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart, loads without TypeScript support (Node 20) |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
-| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules and `TRUST_PROXY`), helpers |
+| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules and `TRUST_PROXY` validation), helpers |
 | `staticFrontend.test.ts` | Serving the built frontend: index.html and deep links, asset caching, `/api` 404s untouched, missing `index.html` |
 
 ---
@@ -281,7 +283,7 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
 | `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
-| `TRUST_PROXY` | unset (off) | Set behind a reverse proxy so the real client address is used (login limits, logs): `1` (one proxy), `true`, or addresses like `loopback`. Leave unset otherwise |
+| `TRUST_PROXY` | unset (off) | Behind a reverse proxy: the proxy's address(es), so the real client address is used for login limits. `loopback`, an IP, a subnet like `10.0.0.0/8`, or `uniquelocal`, comma-separated. `true` and hop counts are refused (spoofable). Leave unset otherwise |
 | `ADMIN_EMAIL` | `admin@ticketbooth.test` | First admin, created by `npm run seed` |
 | `ADMIN_PASSWORD` | — (required for seeding) | First admin's password |
 | `ADMIN_NAME` | `Box Office` | First admin's display name |

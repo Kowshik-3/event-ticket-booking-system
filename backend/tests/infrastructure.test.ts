@@ -201,13 +201,22 @@ describe('TRUST_PROXY (TB-04)', () => {
     [undefined, false],
     ['', false],
     ['false', false],
-    ['TRUE', true],
-    ['1', 1],
-    [' 2 ', 2],
     ['loopback', 'loopback'],
-    ['10.0.0.0/8', '10.0.0.0/8'],
-  ] as const)('%j → %j', (value, expected) => {
+    [' 10.0.0.0/8 ', '10.0.0.0/8'],
+    ['loopback,10.0.0.5', 'loopback, 10.0.0.5'],
+    ['uniquelocal', 'uniquelocal'],
+    ['::1', '::1'],
+  ] as const)('accepts proxy addresses: %j → %j', (value, expected) => {
     expect(parseTrustProxy(value)).toBe(expected);
+  });
+
+  it.each(['true', 'TRUE', '1', '2', 'loopback, 1'])('refuses %j, which would believe forged X-Forwarded-For headers', (value) => {
+    expect(() => parseTrustProxy(value)).toThrow(/is not allowed: it would let clients fake their address.*TRUST_PROXY=loopback/);
+  });
+
+  it('refuses values Express cannot parse, with a clear message instead of a crash later', () => {
+    expect(() => parseTrustProxy('my-proxy')).toThrow('TRUST_PROXY is not valid (invalid IP address: my-proxy)');
+    expect(() => loadConfig({ TRUST_PROXY: '10.0.0.0/99' })).toThrow('TRUST_PROXY is not valid');
   });
 
   it('is off unless configured', () => {

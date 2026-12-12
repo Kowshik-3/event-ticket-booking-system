@@ -10,7 +10,7 @@ await build({
   entryPoints: [
     'src/server.ts',
     // Its own file: run in worker threads by src/services/passwordHasher.ts.
-    'src/services/passwordWorker.ts',
+    'src/services/passwordWorker.js',
     'src/scripts/seed.ts',
     'src/scripts/migrate.ts',
     'src/scripts/backup.ts',

@@ -3,6 +3,8 @@
  * Nothing secret has a production default: in production JWT_SECRET is mandatory
  * and must be a long random value, or the server refuses to start.
  */
+import express from 'express';
+
 export interface AppConfig {
   nodeEnv: string;
   isProduction: boolean;
@@ -15,8 +17,8 @@ export interface AppConfig {
   clientOrigin: string;
   /** Folder with the built frontend (frontend/dist) to serve, or undefined for API only. */
   staticDir: string | undefined;
-  /** Express "trust proxy": false (default), true, a hop count, or addresses like "loopback". */
-  trustProxy: boolean | number | string;
+  /** Trusted reverse proxies (addresses or subnets), or false. See parseTrustProxy. */
+  trustProxy: false | string;
 }
 
 export interface ConfigOptions {
@@ -86,13 +88,33 @@ function assertStrongSecret(secret: string | undefined, context: string): assert
 }
 
 /**
- * TRUST_PROXY: unset or "false" → off; "true" → trust every proxy; "1", "2", … → that
- * many hops; anything else (e.g. "loopback" or "10.0.0.0/8") is passed to Express as-is.
+ * TRUST_PROXY: the reverse proxies whose X-Forwarded-For header may be believed, as
+ * addresses, subnets or Express's names (loopback, linklocal, uniquelocal), comma-separated.
+ * Unset or "false": none, so the TCP peer is the client (right when nothing is in front).
+ *
+ * Address-based trust only believes the header when the connection really comes from a
+ * listed proxy, so a client that reaches the API directly can't fake its address.
+ * "true" and hop counts ("1", "2") are refused: Express would then believe a forged
+ * header from anyone who can connect directly ("true" even behind the proxy).
  */
-export function parseTrustProxy(value: string | undefined): boolean | number | string {
+export function parseTrustProxy(value: string | undefined): false | string {
   const v = value?.trim();
   if (!v || v.toLowerCase() === 'false') return false;
-  if (v.toLowerCase() === 'true') return true;
-  if (/^\d+$/.test(v)) return Number(v);
-  return v;
+
+  const entries = v.split(',').map((entry) => entry.trim()).filter(Boolean);
+  for (const entry of entries) {
+    if (entry.toLowerCase() === 'true' || /^\d+$/.test(entry)) {
+      throw new Error(
+        `TRUST_PROXY=${entry} is not allowed: it would let clients fake their address with an X-Forwarded-For header. ` +
+          'Give the proxy\'s address or subnet instead, e.g. TRUST_PROXY=loopback (proxy on the same machine) or TRUST_PROXY=10.0.0.0/8.',
+      );
+    }
+  }
+  const normalised = entries.join(', ');
+  try {
+    express().set('trust proxy', normalised); // the same parser the app uses
+  } catch (error) {
+    throw new Error(`TRUST_PROXY is not valid (${error instanceof Error ? error.message : String(error)}). Use addresses, subnets or loopback, comma-separated.`);
+  }
+  return normalised;
 }

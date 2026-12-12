@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PasswordHasher } from '../src/services/passwordHasher';
@@ -61,5 +63,19 @@ describe('PasswordHasher (bcrypt off the main thread, TB-04)', () => {
   it('starts fresh workers after close', async () => {
     await hasher.close();
     expect(await hasher.compare('pw', await hasher.hash('pw', 4))).toBe(true);
+  });
+
+  it('loads on Node versions that cannot run TypeScript (Node 20, early 22)', () => {
+    const worker = fileURLToPath(new URL('../src/services/passwordWorker.js', import.meta.url));
+    // On Node 22.6+ this flag turns TypeScript support off, imitating Node 20; on Node 20 it isn't needed.
+    const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : [];
+    const script = `
+      const { Worker } = require('node:worker_threads');
+      const w = new Worker(process.argv[1]);
+      w.on('error', (e) => { console.log('error: ' + e.message); process.exit(1); });
+      w.on('message', (m) => { console.log(m.result.slice(0, 7)); process.exit(0); });
+      w.postMessage({ id: 1, op: 'hash', password: 'pw', rounds: 4 });`;
+    const out = execFileSync(process.execPath, [...flags, '-e', script, worker], { encoding: 'utf8' });
+    expect(out.trim()).toBe('$2b$04$');
   });
 });

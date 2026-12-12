@@ -4,10 +4,14 @@ import { Worker } from 'node:worker_threads';
 declare const __TICKETBOOTH_BUILD_ENV__: string | undefined;
 const built = typeof __TICKETBOOTH_BUILD_ENV__ === 'string';
 
-/** In the compiled build the worker is dist/services/passwordWorker.js; in development, the .ts source. */
+/**
+ * The worker is plain JavaScript (see passwordWorker.js), so it runs on every supported
+ * Node version. The compiled server is bundled into dist/server.js, with the worker at
+ * dist/services/passwordWorker.js; in development both live in src/services/.
+ */
 const WORKER_URL = built
   ? new URL('./services/passwordWorker.js', import.meta.url)
-  : new URL('./passwordWorker.ts', import.meta.url);
+  : new URL('./passwordWorker.js', import.meta.url);
 
 type Job =
   | { op: 'hash'; password: string; rounds: number }
