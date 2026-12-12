@@ -15,9 +15,70 @@
   /* Form control borders: 3.6:1 against white, enough to see the field's edge. */
   --color-field: #8f8678;
 
-  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
-  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --font-display: 'Fraunces', 'Fraunces Fallback', Georgia, 'Times New Roman', serif;
+  --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Fallback', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+/*
+ * TB-29: local fonts resized to the web fonts' measurements, shown until the web fonts
+ * arrive (display=swap), so the swap barely moves anything. Measured on rendered text in
+ * a browser: Georgia is 6.1% narrower than Fraunces (so 106.5%), Arial matches Plex Sans,
+ * Courier New matches Plex Mono. Ascent/descent come from the web fonts' metrics.
+ */
+@font-face {
+  font-family: 'Fraunces Fallback';
+  src: local('Georgia'), local('Georgia Regular');
+  font-weight: 100 500;
+  size-adjust: 106.5%;
+  ascent-override: 92%;
+  descent-override: 24.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Fraunces Fallback';
+  src: local('Georgia Bold'), local('Georgia-Bold');
+  font-weight: 501 900;
+  size-adjust: 106.5%;
+  ascent-override: 92%;
+  descent-override: 24.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'IBM Plex Sans Fallback';
+  src: local('Arial'), local('ArialMT');
+  font-weight: 100 500;
+  size-adjust: 100%;
+  ascent-override: 103%;
+  descent-override: 28%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'IBM Plex Sans Fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT');
+  font-weight: 501 900;
+  size-adjust: 100%;
+  ascent-override: 103%;
+  descent-override: 28%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'IBM Plex Mono Fallback';
+  src: local('Courier New'), local('CourierNewPSMT');
+  font-weight: 100 500;
+  size-adjust: 100%;
+  ascent-override: 103%;
+  descent-override: 28%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'IBM Plex Mono Fallback';
+  src: local('Courier New Bold'), local('CourierNewPS-BoldMT');
+  font-weight: 501 900;
+  size-adjust: 100%;
+  ascent-override: 103%;
+  descent-override: 28%;
+  line-gap-override: 0%;
 }
 
 @layer base {
