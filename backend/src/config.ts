@@ -32,6 +32,13 @@ export const DEV_ONLY_JWT_SECRET = 'dev-only-insecure-secret-do-not-use-in-produ
 /** Shortest JWT_SECRET accepted in production (32 characters ≈ 256 bits for HS256 when random). */
 export const MIN_PRODUCTION_SECRET_LENGTH = 32;
 
+export const DEFAULT_DB_PATH = './data/ticketbooth.db';
+
+/** DB_PATH, for the server and the database scripts (which don't need JWT_SECRET). */
+export function dbPathFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DB_PATH?.trim() || DEFAULT_DB_PATH;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: ConfigOptions = {}): AppConfig {
   const productionBuild = options.productionBuild === true;
   const nodeEnv = env.NODE_ENV?.trim() || (productionBuild ? 'production' : 'development');
@@ -53,7 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: Config
     nodeEnv,
     isProduction,
     port,
-    dbPath: env.DB_PATH?.trim() || './data/ticketbooth.db',
+    dbPath: dbPathFromEnv(env),
     jwtSecret: jwtSecret || DEV_ONLY_JWT_SECRET,
     usingDevSecret: !jwtSecret,
     jwtExpiresIn: env.JWT_EXPIRES_IN?.trim() || '8h',

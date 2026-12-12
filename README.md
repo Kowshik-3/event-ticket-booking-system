@@ -158,9 +158,38 @@ If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the 
 
 - Serve over **HTTPS** (via a proxy or load balancer). Tokens travel in the `Authorization` header.
 - Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
-- Back up the SQLite file (`DB_PATH`, plus its `-wal` file) regularly. Run **one** API process: SQLite lives in a single file.
+- Schedule `npm run backup:prod` (see [Database: migrations, backups and restore](#database-migrations-backups-and-restore)) and keep copies off the server. Don't copy the `.db` file by hand while the API is running: it misses data still in the `-wal` file. Run **one** API process: SQLite lives in a single file.
 - Changing `JWT_SECRET` logs everyone out.
 - Point your load balancer or uptime monitor at `GET /api/health`. It returns 503 when the database can't be queried.
+
+### Database: migrations, backups and restore
+
+Use `npm run <script>` in development, or the `:prod` variant (for example `npm run backup:prod`) with the compiled build. Run them from the `backend` folder. They use `DB_PATH` and don't need `JWT_SECRET`.
+
+**Migrations.** The schema version is stored in the database itself (SQLite's `PRAGMA user_version`), and the server applies any pending migrations on startup. Each migration runs in its own transaction together with its version bump, so it's applied completely or not at all, and running it again does nothing. Databases created before migrations existed are at version 0 and adopt version 1 (the original schema) with no change to their data. The server refuses to start on a database that's newer than the code, rather than risk damaging it.
+
+```powershell
+npm run migrate -- --status   # show the schema version, change nothing
+npm run migrate               # apply pending migrations now (also happens on startup)
+```
+
+**Backups.** `npm run backup` uses SQLite's online backup API, so it's safe while the server is running. The copy is a single self-contained file that passes `PRAGMA integrity_check` before it's kept. By default it's written to `backups/ticketbooth-<timestamp>.db`; set `BACKUP_DIR` or pass a file name to change that. It never overwrites an existing file.
+
+```powershell
+npm run backup                          # backups/ticketbooth-2026-12-12T10-15-02-120Z.db
+npm run backup -- D:\safe\before-v2.db  # explicit file
+```
+
+**Restore.** Stop the API first.
+
+```powershell
+npm run restore -- backups\ticketbooth-2026-12-12T10-15-02-120Z.db        # checks the backup, changes nothing
+npm run restore -- backups\ticketbooth-2026-12-12T10-15-02-120Z.db --yes  # replaces DB_PATH
+```
+
+Restore first checks that the file is an intact Ticketbooth database that isn't newer than the code. It then saves the current database as `<db>.pre-restore-<timestamp>`, replaces the database (removing stale `-wal` and `-shm` files) and runs migrations, so an older backup is upgraded. If anything fails before the replacement, the current database is left as it was.
+
+**Adding a schema change.** Append a migration to `backend/src/db/migrations.ts` with the next version number. Never edit a migration that has already shipped (that includes `schema.ts`, which is migration 1). Add a test that runs it against a database with existing data. Then deploy as usual: the server migrates on startup. Run `npm run backup:prod` first so there's a copy from before the change.
 
 ### Logs and request IDs
 
@@ -180,7 +209,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 181 tests
+npm test            # 201 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -197,7 +226,7 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 9 | 181 passed | see report |
+| Backend | 11 | 201 passed | see report |
 | Frontend | 9 | 56 passed | 94.9 % |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
@@ -206,6 +235,8 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 |---|---|
 | `health.test.ts` | Health check, including 503 when the database is closed or the schema is missing |
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
+| `migrations.test.ts` | New and pre-migration databases, data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
+| `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete with cascade, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
@@ -232,6 +263,7 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 | `ADMIN_EMAIL` | `admin@ticketbooth.test` | First admin, created by `npm run seed` |
 | `ADMIN_PASSWORD` | — (required for seeding) | First admin's password |
 | `ADMIN_NAME` | `Box Office` | First admin's display name |
+| `BACKUP_DIR` | `./backups` | Where `npm run backup` writes when no file name is given |
 
 Frontend (`frontend/.env`, optional): `VITE_API_PROXY`, where the dev server forwards `/api` (default `http://localhost:4000`).
 
@@ -289,13 +321,13 @@ authenticate → check role → validate body/query (zod) → service (business 
 backend/
   src/
     app.ts  server.ts  config.ts
-    db/            connection + schema
+    db/            connection, schema, migrations (user_version), backup + restore
     domain/        types, money (paise) and clock
     repositories/  all SQL
     services/      auth, events, bookings (business rules)
     routes/        handlers + zod schemas
     http/          auth middleware, errors, presenters, validation, static frontend serving
-    scripts/       seed.ts (CLI) + seedData.ts
+    scripts/       CLIs: seed, migrate, backup, restore (+ seedData.ts)
   tests/           one file per feature + helpers.ts (test app, fake clock, sign-up helpers)
   build.mjs        production build (esbuild) → dist/
 frontend/
@@ -340,7 +372,9 @@ prompts/           AI chat history (see "My AI Usage")
 | `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |
 | Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. |
 | `better-sqlite3` fails to install | It ships prebuilt binaries for current Node versions. On an unusual platform, install build tools (Python + a C++ compiler) and run `npm install` again. |
-| Start again with fresh data | Stop the API, delete `backend/data/`, then run `npm run seed`. |
+| Start again with fresh data | Stop the API, run `npm run backup` if you might want the data back, delete `backend/data/`, then run `npm run seed`. |
+| `Database schema version N is newer than this version of Ticketbooth supports` | The database was used by a newer release. Deploy that release again, or restore a backup made with this one (`npm run restore`). |
+| `Restore failed: Could not replace … is the server still running?` | Stop the API and run the restore again. |
 | Port 4000 or 5173 is busy | Change `PORT` (and `VITE_API_PROXY` to match), or run Vite with `npm run dev -- --port 5174` (also update `CLIENT_ORIGIN`). |
 
 ---

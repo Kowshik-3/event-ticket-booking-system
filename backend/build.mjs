@@ -7,7 +7,13 @@ import { build } from 'esbuild';
 rmSync('dist', { recursive: true, force: true });
 
 await build({
-  entryPoints: ['src/server.ts', 'src/scripts/seed.ts'],
+  entryPoints: [
+    'src/server.ts',
+    'src/scripts/seed.ts',
+    'src/scripts/migrate.ts',
+    'src/scripts/backup.ts',
+    'src/scripts/restore.ts',
+  ],
   outbase: 'src',
   outdir: 'dist',
   bundle: true,

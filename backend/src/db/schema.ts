@@ -1,5 +1,8 @@
 /**
- * Database schema. Constraints back up the business rules enforced in the services:
+ * Baseline database schema: migration 1 in ./migrations.ts. FROZEN: never edit this to
+ * change the schema; add a new migration instead, so existing databases are upgraded.
+ *
+ * Constraints back up the business rules enforced in the services:
  * unique (case-insensitive) emails and event codes, seat counts that can never go
  * negative, and bookings that disappear with their event.
  */

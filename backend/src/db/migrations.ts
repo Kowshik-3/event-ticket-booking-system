@@ -1,0 +1,82 @@
+import type Database from 'better-sqlite3';
+import { SCHEMA_SQL } from './schema';
+
+type DB = Database.Database;
+
+/**
+ * One step of the database schema, identified by the version it upgrades to.
+ *
+ * Rules (they are what make migrations safe):
+ * - Never edit or reorder a migration once it has shipped: add a new one instead.
+ * - Versions are 1, 2, 3, … with no gaps; the database's PRAGMA user_version records
+ *   the last one applied.
+ * - Each migration runs in its own transaction together with the version bump, so it is
+ *   applied completely or not at all. Don't use statements that can't run inside a
+ *   transaction (VACUUM, PRAGMA foreign_keys/journal_mode).
+ */
+export interface Migration {
+  version: number;
+  name: string;
+  up(db: DB): void;
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: 'baseline schema (users, events, bookings)',
+    // IF NOT EXISTS lets databases created before migrations existed (user_version 0,
+    // tables already present) adopt version 1 without any change to their data.
+    up: (db) => db.exec(SCHEMA_SQL),
+  },
+];
+
+export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;
+
+export function schemaVersion(db: DB): number {
+  return db.pragma('user_version', { simple: true }) as number;
+}
+
+export interface MigrationResult {
+  from: number;
+  to: number;
+  applied: string[];
+}
+
+/**
+ * Brings the database up to the latest schema version. Safe to run any number of
+ * times and from several processes: each step takes the write lock (BEGIN IMMEDIATE)
+ * and re-checks the version before applying, so no step can run twice.
+ * Refuses to touch a database that is newer than this code.
+ */
+export function runMigrations(db: DB, migrations: readonly Migration[] = MIGRATIONS): MigrationResult {
+  validateMigrations(migrations);
+  const latest = migrations.length;
+  const from = schemaVersion(db);
+  if (from > latest) {
+    throw new Error(
+      `Database schema version ${from} is newer than this version of Ticketbooth supports (${latest}). ` +
+        'Upgrade the application, or restore a backup made with this version.',
+    );
+  }
+
+  const applied: string[] = [];
+  for (const migration of migrations) {
+    if (migration.version <= from) continue;
+    const step = db.transaction(() => {
+      if (schemaVersion(db) >= migration.version) return false;
+      migration.up(db);
+      db.pragma(`user_version = ${migration.version}`);
+      return true;
+    });
+    if (step.immediate()) applied.push(`${migration.version}: ${migration.name}`);
+  }
+  return { from, to: schemaVersion(db), applied };
+}
+
+function validateMigrations(migrations: readonly Migration[]): void {
+  migrations.forEach((migration, index) => {
+    if (migration.version !== index + 1) {
+      throw new Error(`Migrations must be numbered 1, 2, 3, … in order; found version ${migration.version} at position ${index + 1}`);
+    }
+  });
+}

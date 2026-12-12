@@ -9,7 +9,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/server.ts', 'src/scripts/seed.ts'],
+      exclude: ['src/server.ts', 'src/scripts/seed.ts', 'src/scripts/migrate.ts', 'src/scripts/backup.ts', 'src/scripts/restore.ts'],
       reporter: ['text', 'html', 'json-summary'],
     },
   },
