@@ -87,9 +87,13 @@ export function EventsPage() {
     setRefreshKey((key) => key + 1);
   }
 
-  function onBooked(result: Booking) {
+  function onBooked(result: Booking, replayed: boolean) {
     setBooking(null);
-    notify(`Booked ${pluralize(result.tickets, 'ticket')} for ${result.event.name}. See them under My bookings.`);
+    notify(
+      replayed
+        ? `Your earlier booking of ${pluralize(result.tickets, 'ticket')} for ${result.event.name} had already gone through, so no new booking was made. See it under My bookings; book again if you want more.`
+        : `Booked ${pluralize(result.tickets, 'ticket')} for ${result.event.name}. See them under My bookings.`,
+    );
     setRefreshKey((key) => key + 1);
   }
 

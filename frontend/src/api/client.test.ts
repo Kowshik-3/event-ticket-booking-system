@@ -137,4 +137,12 @@ describe('API client failures (TB-05)', () => {
     expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe('key-for-this-attempt');
     expect(init.body).toBe(JSON.stringify({ tickets: 2 }));
   });
+
+  it('bookEvent reports whether the server replayed an earlier booking (Idempotent-Replayed)', async () => {
+    stubFetch(() => Promise.resolve(json(201, { id: 9 })));
+    expect(await api.bookEvent(7, 2, 'first-attempt-key')).toEqual({ booking: { id: 9 }, replayed: false });
+
+    stubFetch(() => Promise.resolve(respond(200, JSON.stringify({ id: 9 }), 'application/json', { 'Idempotent-Replayed': 'true' })));
+    expect(await api.bookEvent(7, 2, 'first-attempt-key')).toEqual({ booking: { id: 9 }, replayed: true });
+  });
 });

@@ -68,7 +68,7 @@ describe('Events page', () => {
   it('a failed refresh after a successful booking keeps the list and offers Try again (the booking isn\'t repeated)', async () => {
     const user = userEvent.setup();
     vi.mocked(api.listEvents).mockResolvedValueOnce([jazz]).mockRejectedValueOnce(offline()).mockResolvedValueOnce([jazz]);
-    vi.mocked(api.bookEvent).mockResolvedValue(makeBooking({ eventId: jazz.id, tickets: 1, event: { name: jazz.name } }));
+    vi.mocked(api.bookEvent).mockResolvedValue({ booking: makeBooking({ eventId: jazz.id, tickets: 1, event: { name: jazz.name } }), replayed: false });
     renderWithProviders(<EventsPage />, { user: customer });
 
     await user.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
@@ -80,6 +80,19 @@ describe('Events page', () => {
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(api.bookEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the server replays an earlier booking, the toast says no new booking was made', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listEvents).mockResolvedValue([jazz]);
+    vi.mocked(api.bookEvent).mockResolvedValue({ booking: makeBooking({ tickets: 2, event: { name: jazz.name } }), replayed: true });
+    renderWithProviders(<EventsPage />, { user: customer });
+
+    await user.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    expect(
+      await screen.findByText(/Your earlier booking of 2 tickets for Monsoon Jazz Evening had already gone through, so no new booking was made./),
+    ).toBeInTheDocument();
   });
 
   it('retrying a search repeats the same search', async () => {
@@ -106,7 +119,7 @@ describe('Booking dialog', () => {
   it('after a failure whose outcome is unknown, Confirm again re-sends the SAME request key (no double booking)', async () => {
     const user = userEvent.setup();
     const booking = makeBooking({ id: 77, eventId: jazz.id, tickets: 2 });
-    vi.mocked(api.bookEvent).mockRejectedValueOnce(offline()).mockResolvedValueOnce(booking);
+    vi.mocked(api.bookEvent).mockRejectedValueOnce(offline()).mockResolvedValueOnce({ booking, replayed: false });
     const onBooked = vi.fn();
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={onBooked} />, { user: customer });
 
@@ -120,7 +133,7 @@ describe('Booking dialog', () => {
     expect(api.bookEvent).toHaveBeenCalledTimes(1); // nothing is retried automatically
 
     await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
-    await waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking));
+    await waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking, false));
     const [first, second] = vi.mocked(api.bookEvent).mock.calls;
     expect(first).toEqual([jazz.id, 2, expect.any(String)]);
     expect(second).toEqual(first); // same event, tickets and key
@@ -128,7 +141,7 @@ describe('Booking dialog', () => {
 
   it('each new booking dialog uses a new key (booking again on purpose isn\'t blocked)', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.bookEvent).mockResolvedValue(makeBooking());
+    vi.mocked(api.bookEvent).mockResolvedValue({ booking: makeBooking(), replayed: false });
     const first = renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
     await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
     first.unmount();

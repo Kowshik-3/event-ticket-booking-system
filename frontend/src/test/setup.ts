@@ -34,5 +34,6 @@ for (const name of ['localStorage', 'sessionStorage'] as const) {
 
 afterEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
 });

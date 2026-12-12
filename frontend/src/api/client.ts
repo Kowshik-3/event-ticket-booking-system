@@ -80,6 +80,8 @@ export interface RequestOptions {
   /** Extra headers, e.g. Idempotency-Key. */
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** Called with the successful response, e.g. to read a header. */
+  onResponse?: (response: Response) => void;
 }
 
 interface ApiErrorBody {
@@ -165,6 +167,7 @@ export async function apiRequest<T>(method: Method, path: string, body?: unknown
     // the API isn't really answering.
     throw new ApiError(response.status, UNAVAILABLE_MESSAGE, [], { kind: 'unavailable', requestId });
   }
+  options.onResponse?.(response);
   return data as T;
 }
 

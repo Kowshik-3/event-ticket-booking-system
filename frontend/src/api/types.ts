@@ -16,6 +16,12 @@ export interface AuthResponse {
   csrfToken: string;
 }
 
+/** A booking request's result. `replayed`: an earlier attempt had already made this booking, and no new one was made. */
+export interface BookResult {
+  booking: Booking;
+  replayed: boolean;
+}
+
 export interface CurrentSession {
   user: User;
   csrfToken: string;

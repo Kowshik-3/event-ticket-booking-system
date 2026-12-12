@@ -1,4 +1,4 @@
-import type { DB } from '../db/connection';
+import { isUniqueViolation, type DB } from '../db/connection';
 import type { Clock } from '../domain/clock';
 import type { BookingWithEvent } from '../domain/types';
 import type { BookingRepository } from '../repositories/bookingRepository';
@@ -49,6 +49,18 @@ export class BookingService {
    * takes the write lock before reading, which also keeps it true across processes.
    */
   book(userId: number, eventId: number, tickets: number, requestKey?: string): BookResult {
+    try {
+      return this.bookOnce(userId, eventId, tickets, requestKey);
+    } catch (error) {
+      // Last line of defence: BEGIN IMMEDIATE already serialises same-key requests, even
+      // across processes, but if the unique (user, request key) index ever rejects a second
+      // insert, nothing was written (the transaction rolled back): answer as a replay.
+      if (requestKey && isUniqueViolation(error)) return this.bookOnce(userId, eventId, tickets, requestKey);
+      throw error;
+    }
+  }
+
+  private bookOnce(userId: number, eventId: number, tickets: number, requestKey?: string): BookResult {
     return this.db.transaction((): BookResult => {
       // A retry of a request that already succeeded (e.g. the response was lost) gets
       // the original booking back instead of booking again. Checked first: the original

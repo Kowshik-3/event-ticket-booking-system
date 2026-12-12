@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ApiError, errorMessage } from '../api/client';
+import { session } from '../auth/session';
+import { pendingBookings } from '../lib/pendingBookings';
 import { newRequestKey } from '../lib/requestKey';
 import { api } from '../api/endpoints';
 import type { Booking, TicketEvent } from '../api/types';
@@ -23,15 +25,15 @@ export function BookingDialog({
 }: {
   event: TicketEvent;
   onClose: () => void;
-  onBooked: (booking: Booking) => void;
+  /** `replayed`: an earlier attempt (whose answer was lost) had already made this booking. */
+  onBooked: (booking: Booking, replayed: boolean) => void;
 }) {
   const max = Math.max(1, Math.min(event.seatsAvailable, MAX_TICKETS_PER_BOOKING));
   const [value, setValue] = useState('1');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // One key for as long as this dialog is open: pressing Confirm again after a failure that
-  // may have gone through returns that booking instead of making a second one.
-  const [requestKey] = useState(newRequestKey);
+  // Fallback when no signed-in user is known: one key for as long as this dialog is open.
+  const [dialogKey] = useState(newRequestKey);
 
   const parsed = Number(value);
   const valid = value !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= max;
@@ -47,10 +49,17 @@ export function BookingDialog({
     if (!valid || submitting) return;
     setSubmitting(true);
     setError(null);
+    // The same key until the outcome is known, even across closing and reopening the
+    // dialog: a retry of an attempt that went through returns that booking.
+    const user = session.get()?.user;
     try {
-      const booking = await api.bookEvent(event.id, tickets, requestKey);
-      onBooked(booking);
+      const requestKey = user ? pendingBookings.take(user.id, event.id) : dialogKey;
+      const { booking, replayed } = await api.bookEvent(event.id, tickets, requestKey);
+      if (user) pendingBookings.settle(user.id, event.id);
+      onBooked(booking, replayed);
     } catch (err) {
+      // A definite refusal booked nothing: the next attempt starts fresh. Unknown outcomes keep the key.
+      if (user && err instanceof ApiError && !err.outcomeUnknown) pendingBookings.settle(user.id, event.id);
       setError(
         err instanceof ApiError && err.outcomeUnknown
           ? `${err.message} We couldn't confirm your booking. Pressing "Confirm booking" again is safe: you won't be booked twice.`

@@ -98,9 +98,10 @@ describe('EventsPage', () => {
 
   it('books tickets, shows a toast and refreshes the list (S1)', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.bookEvent).mockResolvedValue(
-      makeBooking({ tickets: 2, event: { name: 'Kolkata Derby' } }),
-    );
+    vi.mocked(api.bookEvent).mockResolvedValue({
+      booking: makeBooking({ tickets: 2, event: { name: 'Kolkata Derby' } }),
+      replayed: false,
+    });
     renderWithProviders(<EventsPage />, { user: customer });
     await screen.findByText('3 events coming up');
     vi.mocked(api.listEvents).mockResolvedValue([jazz, { ...derby, seatsAvailable: 0 }, tughlaq]);

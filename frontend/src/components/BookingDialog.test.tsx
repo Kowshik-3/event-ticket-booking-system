@@ -54,7 +54,7 @@ describe('BookingDialog', () => {
   it('shows the price breakdown and books the chosen number', async () => {
     const user = userEvent.setup();
     const booking = makeBooking({ tickets: 2, totalPrice: 700 });
-    const pending = deferred<Booking>();
+    const pending = deferred<{ booking: Booking; replayed: boolean }>();
     vi.mocked(api.bookEvent).mockReturnValue(pending.promise);
     const onBooked = vi.fn();
     render(<BookingDialog event={derby} onClose={vi.fn()} onBooked={onBooked} />);
@@ -67,8 +67,8 @@ describe('BookingDialog', () => {
     expect(screen.getByRole('button', { name: 'Booking…' })).toBeDisabled();
     expect(api.bookEvent).toHaveBeenCalledWith(7, 2, expect.any(String));
 
-    pending.resolve(booking);
-    await vi.waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking));
+    pending.resolve({ booking, replayed: false });
+    await vi.waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking, false));
   });
 
   it('explains the per-customer limit when the server refuses (tickets already held)', async () => {

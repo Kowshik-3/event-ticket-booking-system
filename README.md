@@ -278,7 +278,7 @@ The web app turns every failed request into a short message meant for customers,
 
 **Actions are never repeated by accident.** When an action fails in a way where the server may still have done it (no connection, timeout, 5xx), the app says so and makes repeating it safe:
 
-- **Booking:** each booking dialog sends an `Idempotency-Key` header (a random id that stays the same while the dialog is open). If the booking went through but the answer was lost, pressing **Confirm booking** again returns that same booking (`200` with `Idempotent-Replayed: true`) instead of booking twice. The key is stored with the booking (migration 4, unique per customer), so this also holds for parallel retries and after a restart. Reusing a key for different tickets or another event gets `409` "This booking request was already completed (2 tickets for Rock Night). Check My bookings before booking again." A failed attempt (sold out, say) doesn't use the key up. Requests without the header work as before.
+- **Booking:** each booking attempt sends an `Idempotency-Key` header, a random id. While an attempt's outcome is unknown, its key is kept for that customer and event (in the tab's `sessionStorage`, so it survives closing the dialog and reloading the page). If the booking went through but the answer was lost, pressing **Confirm booking** again, or closing the dialog and booking the same event again, re-sends the same key. The server then returns that same booking (`200` with `Idempotent-Replayed: true`) instead of booking twice, and the toast says no new booking was made. The key is forgotten once the outcome is known: booked, or definitely refused (4xx). Booking the same event again on purpose afterwards makes a new booking. On the server the key is stored with the booking (migration 4, unique per customer), and the check runs in a `BEGIN IMMEDIATE` transaction, so same-key requests racing from separate processes still make one booking. If the unique index ever rejected a second insert, that request is answered as a replay too. Reusing a key for different tickets or another event gets `409` "This booking request was already completed (2 tickets for Rock Night). Check My bookings before booking again." A failed attempt (sold out, say) doesn't use the key up. Requests without the header work as before.
 - **Cancelling:** the server cancels a booking only once, so trying again is safe. The list is refreshed, and "already cancelled" just shows the booking as cancelled.
 - **Adding seats** isn't safe to repeat blindly, so the dialog warns that it couldn't confirm the result, refreshes the seat count it shows, and leaves the decision to the admin.
 - **Creating an event:** the list is refreshed. Saving again can't create a duplicate, because the event code would already be taken. Saving edits again is always safe.
@@ -304,7 +304,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 360 tests
+npm test            # 362 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -312,7 +312,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 113 tests
+npm test            # 122 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -321,8 +321,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 17 | 360 passed | see report |
-| Frontend | 12 | 113 passed | see report |
+| Backend | 18 | 362 passed | see report |
+| Frontend | 13 | 122 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -341,6 +341,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookingRetry.test.ts` | Idempotency-Key: a retry returns the same booking without taking seats, parallel retries make one booking, replay after the limit or sell-out, new keys book again, no key behaves as before, reuse for different details refused, keys per customer, failed attempts don't use the key, malformed keys, key never exposed |
+| `bookingRetryConcurrency.test.ts` | Same-key bookings from 6 separate processes (own database connections) racing at once make exactly one booking and all get it back; a second insert rejected by the unique index is answered as a replay |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
 | `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules, `TRUST_PROXY` validation and `COOKIE_SECURE`), helpers |
@@ -419,7 +420,7 @@ authenticate → check role → validate body/query (zod) → service (business 
 - **Repositories** hold all SQL, always with bound parameters. LIKE wildcards in search text are escaped.
 - **Services** hold the rules and transactions. They depend on repository classes and a `Clock` interface, not on Express.
 - **Auth middleware** accepts the session cookie (plus the CSRF header for changes) or a Bearer token, refuses revoked tokens, and re-loads the user from the database on every request, so a deleted account or a role change applies immediately. The database role, not the token's, decides permissions.
-- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks, booking request keys). A 401 on an authenticated request clears the session, which sends the user back to the login screen. `api/client.ts` turns every failure into a friendly `ApiError` (network, timeout, unavailable, server, client), and `ErrorPanel` shows it with an optional Try again button.
+- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks, booking request keys kept per customer and event until the outcome is known). A 401 on an authenticated request clears the session, which sends the user back to the login screen. `api/client.ts` turns every failure into a friendly `ApiError` (network, timeout, unavailable, server, client), and `ErrorPanel` shows it with an optional Try again button.
 
 ---
 

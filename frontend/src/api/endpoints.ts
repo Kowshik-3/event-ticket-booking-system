@@ -2,6 +2,7 @@ import { apiRequest } from './client';
 import type {
   AuthResponse,
   Booking,
+  BookResult,
   CurrentSession,
   BookingSummary,
   EventDetailsInput,
@@ -47,8 +48,17 @@ export const api = {
    * `requestKey` identifies one booking attempt: sending it again (a retry after a lost
    * answer) returns the booking already made instead of booking twice.
    */
-  bookEvent: (id: number, tickets: number, requestKey?: string) =>
-    apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }, requestKey ? { headers: { 'Idempotency-Key': requestKey } } : {}),
+  bookEvent: async (id: number, tickets: number, requestKey?: string): Promise<BookResult> => {
+    let replayed = false;
+    const booking = await apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }, {
+      headers: requestKey ? { 'Idempotency-Key': requestKey } : {},
+      // 200 + Idempotent-Replayed: an earlier attempt with this key had already booked.
+      onResponse: (response) => {
+        replayed = response.headers.get('Idempotent-Replayed') === 'true';
+      },
+    });
+    return { booking, replayed };
+  },
 
   addSeats: (id: number, seats: number) => apiRequest<TicketEvent>('POST', `/events/${id}/add-seats`, { seats }),
 
