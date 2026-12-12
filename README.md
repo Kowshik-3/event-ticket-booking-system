@@ -261,6 +261,10 @@ In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browser
 
 The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
 
+### Search filters
+
+The Events page checks its filters before searching and shows every problem at once, under each field: a price that isn't a number, a negative price or one above ₹10,00,000, a max price below the min price, and an end date before the start date. Invalid filters are never sent to the API, and the results on screen stay until the filters are fixed. If a search fails, the earlier results stay visible, marked "Showing the results from before this search", next to the error and **Try again**. **Clear filters** restores the complete list. The API applies the same rules (`GET /api/events/search` returns 400 with field details).
+
 ### Seat availability in the booking dialog
 
 The events list can be out of date by the time a customer books, because others book too. The booking dialog therefore works from the server's latest numbers:
@@ -327,7 +331,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 142 tests
+npm test            # 149 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -337,7 +341,7 @@ npm run build       # type-check + production build
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
 | Backend | 18 | 369 passed | see report |
-| Frontend | 14 | 142 passed | see report |
+| Frontend | 15 | 149 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 

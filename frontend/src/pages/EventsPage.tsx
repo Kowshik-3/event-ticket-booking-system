@@ -35,6 +35,39 @@ export function toSearchParams(filters: Filters): SearchParams {
   };
 }
 
+export type FilterErrors = Partial<Record<'from' | 'to' | 'minPrice' | 'maxPrice', string>>;
+
+const PRICE_LIMIT = 1_000_000;
+
+function priceError(raw: string): string | undefined {
+  const text = raw.trim();
+  if (text === '') return undefined;
+  const amount = Number(text);
+  if (!Number.isFinite(amount)) return 'Enter a number.';
+  if (amount < 0) return "Price can't be negative.";
+  if (amount > PRICE_LIMIT) return 'Enter at most ₹10,00,000.';
+  return undefined;
+}
+
+/** Every problem with the filters at once (empty when valid). Invalid filters are never sent. */
+export function validateFilters(filters: Filters): FilterErrors {
+  const errors: FilterErrors = {};
+  const min = priceError(filters.minPrice);
+  const max = priceError(filters.maxPrice);
+  if (min) errors.minPrice = min;
+  if (max) errors.maxPrice = max;
+  if (!min && !max && filters.minPrice.trim() !== '' && filters.maxPrice.trim() !== '' && Number(filters.minPrice) > Number(filters.maxPrice)) {
+    errors.maxPrice = "Max price can't be less than min price.";
+  }
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (filters.from && !day.test(filters.from)) errors.from = 'Enter a valid date.';
+  if (filters.to && !day.test(filters.to)) errors.to = 'Enter a valid date.';
+  if (!errors.from && !errors.to && filters.from && filters.to && filters.to < filters.from) {
+    errors.to = "The end date can't be before the start date.";
+  }
+  return errors;
+}
+
 interface LoadState {
   events: TicketEvent[] | null;
   error: unknown;
@@ -58,6 +91,8 @@ export function EventsPage() {
   const latestRequest = useRef(0);
 
   useEffect(() => {
+    // Invalid filters are shown as field errors and never sent: the current results stay.
+    if (Object.keys(validateFilters(debouncedFilters)).length > 0) return;
     // Only the newest request may update the list: answers for out-of-date filters are dropped.
     const requestId = ++latestRequest.current;
     const filtered = hasFilters(debouncedFilters);
@@ -71,15 +106,29 @@ export function EventsPage() {
       })
       .catch((error: unknown) => {
         if (requestId !== latestRequest.current) return;
-        // A failed refresh of the same list (e.g. after booking) keeps it on screen; results
-        // for other filters would be misleading, so those are cleared.
-        setState((current) => ({ events: current.query === query ? (current.events ?? []) : [], error, query: current.query }));
+        // A failed request keeps the results already on screen (marked as earlier results when
+        // they were for other filters) next to the error and Try again.
+        setState((current) => ({ events: current.events ?? [], error, query: current.query }));
       });
   }, [debouncedFilters, refreshKey]);
 
   const update = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtered = hasFilters(filters);
   const loading = state.events === null;
+  const errors = validateFilters(filters);
+  const invalid = Object.keys(errors).length > 0;
+  const currentQuery = JSON.stringify(filtered ? toSearchParams(filters) : {});
+  const showingEarlier = state.error != null && !!state.events?.length && state.query !== undefined && state.query !== currentQuery;
+  const fieldProps = (name: keyof FilterErrors) => ({
+    'aria-invalid': errors[name] ? true : undefined,
+    'aria-describedby': errors[name] ? `${name}-error` : undefined,
+  });
+  const fieldError = (name: keyof FilterErrors) =>
+    errors[name] ? (
+      <p id={`${name}-error`} className="mt-1 text-xs text-red-700">
+        {errors[name]}
+      </p>
+    ) : null;
 
   // Loading is always safe to repeat. Shows the skeleton again while it runs.
   function retry() {
@@ -159,13 +208,15 @@ export function EventsPage() {
             <label htmlFor="from" className="field-label">
               From
             </label>
-            <input id="from" type="date" className="field-input" value={filters.from} onChange={(e) => update({ from: e.target.value })} />
+            <input id="from" type="date" className="field-input" value={filters.from} onChange={(e) => update({ from: e.target.value })} {...fieldProps('from')} />
+            {fieldError('from')}
           </div>
           <div>
             <label htmlFor="to" className="field-label">
               To
             </label>
-            <input id="to" type="date" className="field-input" value={filters.to} onChange={(e) => update({ to: e.target.value })} />
+            <input id="to" type="date" className="field-input" value={filters.to} onChange={(e) => update({ to: e.target.value })} {...fieldProps('to')} />
+            {fieldError('to')}
           </div>
           <div>
             <label htmlFor="minPrice" className="field-label">
@@ -180,7 +231,9 @@ export function EventsPage() {
               className="field-input"
               value={filters.minPrice}
               onChange={(e) => update({ minPrice: e.target.value })}
+              {...fieldProps('minPrice')}
             />
+            {fieldError('minPrice')}
           </div>
           <div>
             <label htmlFor="maxPrice" className="field-label">
@@ -195,13 +248,16 @@ export function EventsPage() {
               className="field-input"
               value={filters.maxPrice}
               onChange={(e) => update({ maxPrice: e.target.value })}
+              {...fieldProps('maxPrice')}
             />
+            {fieldError('maxPrice')}
           </div>
         </div>
       </section>
 
       <div className="mt-6 mb-3 flex min-h-6 items-center gap-3 text-sm text-muted" aria-live="polite">
-        {!loading && state.error == null && (
+        {invalid && <span>Fix the highlighted filters to update the results.</span>}
+        {!invalid && !loading && state.error == null && (
           <span data-testid="result-count">
             {filtered
               ? `${pluralize(state.events!.length, 'event')} ${state.events!.length === 1 ? 'matches' : 'match'}`
@@ -218,6 +274,7 @@ export function EventsPage() {
       {state.error != null && (
         <div className="mb-4">
           <ErrorPanel error={state.error} fallback="We couldn't load events. Please try again." onRetry={retry} />
+          {showingEarlier && <p className="mt-2 text-xs text-muted">Showing the results from before this search.</p>}
         </div>
       )}
 
