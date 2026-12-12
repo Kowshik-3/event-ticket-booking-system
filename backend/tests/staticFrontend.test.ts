@@ -69,7 +69,7 @@ describe('serving the built frontend (STATIC_DIR)', () => {
   });
 
   it('keeps the API working and unknown API routes as JSON 404s', async () => {
-    expect((await request(app).get('/api/health')).body).toEqual({ status: 'ok' });
+    expect((await request(app).get('/api/health')).body).toEqual({ status: 'ok', database: 'ok' });
 
     const missing = await request(app).get('/api/nope');
     expect(missing.status).toBe(404);

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { createApp } from './app';
 import { loadConfig, type AppConfig } from './config';
 import { openDatabase } from './db/connection';
+import { jsonLinesSink } from './http/requestLogging';
 import { assertStaticDir } from './http/staticFrontend';
 
 /**
@@ -34,6 +35,7 @@ const app = createApp({
   jwtExpiresIn: config.jwtExpiresIn,
   clientOrigin: config.clientOrigin,
   staticDir: config.staticDir,
+  requestLog: jsonLinesSink,
 });
 
 const server = app.listen(config.port, () => {

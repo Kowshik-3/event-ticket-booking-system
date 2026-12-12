@@ -166,7 +166,7 @@ describe('booking tickets — POST /api/events/:id/book', () => {
     const res = await book(ctx, customer, event.id, 2);
 
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: 'Something went wrong on our side' });
+    expect(res.body).toEqual({ error: 'Something went wrong on our side', requestId: res.headers['x-request-id'] });
     expect((await getEvent(ctx, customer, event.id)).seatsAvailable).toBe(10);
   });
 });

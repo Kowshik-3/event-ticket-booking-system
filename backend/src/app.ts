@@ -4,6 +4,8 @@ import type { DB } from './db/connection';
 import { systemClock, type Clock } from './domain/clock';
 import { requireAuth } from './http/auth';
 import { errorHandler, notFoundHandler, type ErrorLogger } from './http/errors';
+import { healthCheck } from './http/health';
+import { REQUEST_ID_HEADER, requestId, requestLogger, type RequestLogSink } from './http/requestLogging';
 import { staticFrontend } from './http/staticFrontend';
 import { BookingRepository } from './repositories/bookingRepository';
 import { EventRepository } from './repositories/eventRepository';
@@ -24,6 +26,8 @@ export interface AppDependencies {
   /** bcrypt cost factor. 10 by default; tests lower it to stay fast. */
   bcryptRounds?: number;
   logger?: ErrorLogger;
+  /** Where to write one entry per request (the server writes JSON lines). Omit for no request logs. */
+  requestLog?: RequestLogSink;
   /** Built frontend to serve from the same origin (production). Omit for API only. */
   staticDir?: string;
 }
@@ -47,14 +51,16 @@ export function createApp(deps: AppDependencies): Express {
   const eventService = new EventService(events, clock);
   const bookingService = new BookingService(deps.db, events, bookings, clock);
 
+  const logger = deps.logger ?? console;
+
   const app = express();
   app.disable('x-powered-by');
-  app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173' }));
+  app.use(requestId);
+  if (deps.requestLog) app.use(requestLogger(deps.requestLog));
+  app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173', exposedHeaders: [REQUEST_ID_HEADER] }));
   app.use(express.json({ limit: '100kb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok' });
-  });
+  app.get('/api/health', healthCheck(deps.db, logger));
 
   const authenticated = requireAuth(authService);
   app.use('/api/auth', authRoutes(authService));
@@ -66,6 +72,6 @@ export function createApp(deps: AppDependencies): Express {
   }
 
   app.use(notFoundHandler);
-  app.use(errorHandler(deps.logger));
+  app.use(errorHandler(logger));
   return app;
 }

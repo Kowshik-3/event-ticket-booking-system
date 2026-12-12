@@ -160,6 +160,19 @@ If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the 
 - Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
 - Back up the SQLite file (`DB_PATH`, plus its `-wal` file) regularly. Run **one** API process: SQLite lives in a single file.
 - Changing `JWT_SECRET` logs everyone out.
+- Point your load balancer or uptime monitor at `GET /api/health`. It returns 503 when the database can't be queried.
+
+### Logs and request IDs
+
+The server writes **one JSON line per request** to stdout, ready for any log collector:
+
+```json
+{"time":"2026-12-12T10:15:02.120Z","level":"info","msg":"request","requestId":"6f1c…","method":"POST","path":"/api/events/3/book","status":201,"durationMs":12.4,"userId":7}
+```
+
+- `level` is `info` for 2xx/3xx, `warn` for 4xx and `error` for 5xx. Successful health checks aren't logged, so monitors don't flood the log; failing ones are.
+- Every response carries an **`X-Request-Id`** header. A safe incoming `X-Request-Id` from your proxy (letters, digits, `.`, `_`, `-`, up to 128 characters) is reused; otherwise a new UUID is generated. Unexpected errors are logged to stderr with the same id, and the 500 response body includes it as `requestId`, so a user's report can be matched to the log entry.
+- Logs never include headers, request bodies or query strings, so passwords, tokens, emails and search text stay out of them. Only the path and the authenticated user's id are recorded.
 
 ---
 
@@ -167,7 +180,7 @@ If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the 
 
 ```powershell
 cd backend
-npm test            # 158 tests
+npm test            # 181 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -184,14 +197,15 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 8 | 158 passed | see report |
+| Backend | 9 | 181 passed | see report |
 | Frontend | 9 | 56 passed | 94.9 % |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
 | Backend test file | Covers |
 |---|---|
-| `health.test.ts` | Health check |
+| `health.test.ts` | Health check, including 503 when the database is closed or the schema is missing |
+| `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete with cascade, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
@@ -229,7 +243,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
-| GET | `/api/health` | anyone | `{ "status": "ok" }` |
+| GET | `/api/health` | anyone | `{ "status": "ok", "database": "ok" }`, or 503 `{ "status": "error", "database": "unreachable" }` when the database can't be queried |
 | POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user }` (always role `user`) |
 | POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user }` |
 | GET | `/api/events` | logged in | Upcoming events, soonest first |
@@ -243,7 +257,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 | GET | `/api/bookings/me` | logged in | Caller's bookings, newest first, with event summary |
 | POST | `/api/bookings/:id/cancel` | owner | Cancel → updated booking |
 
-Main status codes: 400 validation (incl. invalid JSON and non-numeric ids), 401 not logged in or session invalid, 403 wrong role or not your booking, 404 unknown event/booking/route, 409 duplicate email or code, sold out, too few seats, already started, already cancelled, 500 generic message (details only in the server log).
+Main status codes: 400 validation (incl. invalid JSON and non-numeric ids), 401 not logged in or session invalid, 403 wrong role or not your booking, 404 unknown event/booking/route, 409 duplicate email or code, sold out, too few seats, already started, already cancelled, 500 generic message plus a `requestId` (details only in the server log, under the same id), 503 health check failed. Every response has an `X-Request-Id` header.
 
 Example:
 

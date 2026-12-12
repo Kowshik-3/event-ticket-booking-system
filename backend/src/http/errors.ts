@@ -47,7 +47,7 @@ export interface ErrorLogger {
  * else is logged on the server and the client only sees a generic message.
  */
 export function errorHandler(logger: ErrorLogger = console): ErrorRequestHandler {
-  return (error, _req, res, _next) => {
+  return (error, req, res, _next) => {
     if (error instanceof HttpError) {
       res.status(error.status).json(error.details ? { error: error.message, details: error.details } : { error: error.message });
       return;
@@ -63,7 +63,12 @@ export function errorHandler(logger: ErrorLogger = console): ErrorRequestHandler
       return;
     }
 
-    logger.error('Unhandled error', error);
-    res.status(500).json({ error: 'Something went wrong on our side' });
+    // Context is limited to the request id, method and path (no headers or body).
+    const path = req.originalUrl.split('?')[0];
+    logger.error('Unhandled error', { requestId: req.id, method: req.method, path }, error);
+    // The request id lets support match a user's report to the server log entry.
+    res.status(500).json(
+      req.id ? { error: 'Something went wrong on our side', requestId: req.id } : { error: 'Something went wrong on our side' },
+    );
   };
 }
