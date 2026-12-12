@@ -5,7 +5,7 @@ import { currentUser, requireAdmin } from '../http/auth';
 import { presentBooking, presentEvent } from '../http/presenters';
 import { badRequest } from '../http/errors';
 import { parseId, parseWith } from '../http/validation';
-import { addSeatsSchema, bookSchema, createEventSchema, searchQuerySchema, updateEventSchema } from './schemas';
+import { addSeatsSchema, bookSchema, createEventSchema, searchQuerySchema, summaryIdsSchema, updateEventSchema } from './schemas';
 
 /** Optional Idempotency-Key header: letters, digits, "-" and "_", 8 to 100 characters (a UUID fits). */
 export const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
@@ -23,6 +23,12 @@ export function eventRoutes(events: EventService, bookings: BookingService): Rou
   router.get('/search', (req, res) => {
     const filters = parseWith(searchQuerySchema, req.query);
     res.json(events.search(filters).map(presentEvent));
+  });
+
+  // Admin list (TB-15): booked seats for several events at once. Before "/:id" too.
+  router.get('/booking-summaries', requireAdmin, (req, res) => {
+    const { ids } = parseWith(summaryIdsSchema, req.query);
+    res.json(events.bookingSummaries(ids));
   });
 
   router.get('/:id', (req, res) => {

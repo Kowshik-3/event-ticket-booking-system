@@ -143,6 +143,26 @@ export class BookingRepository {
     return row;
   }
 
+  /** Booking summaries for several events in one query; events without bookings get zeros. */
+  summariesForEvents(eventIds: number[]): Record<number, BookingSummary> {
+    const result: Record<number, BookingSummary> = {};
+    for (const id of eventIds) result[id] = { total: 0, confirmed: 0, cancelled: 0, confirmedTickets: 0 };
+    if (eventIds.length === 0) return result;
+    const rows = this.db
+      .prepare(
+        `SELECT event_id AS eventId,
+                COUNT(*) AS total,
+                COALESCE(SUM(status = 'confirmed'), 0) AS confirmed,
+                COALESCE(SUM(status = 'cancelled'), 0) AS cancelled,
+                COALESCE(SUM(CASE WHEN status = 'confirmed' THEN tickets ELSE 0 END), 0) AS confirmedTickets
+         FROM bookings WHERE event_id IN (${eventIds.map(() => '?').join(', ')})
+         GROUP BY event_id`,
+      )
+      .all(...eventIds) as (BookingSummary & { eventId: number })[];
+    for (const { eventId, ...summary } of rows) result[eventId] = summary;
+    return result;
+  }
+
   /**
    * Guarded by `status = 'confirmed'`: returns false if the booking was already
    * cancelled, so seats can never be handed back twice.

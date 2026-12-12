@@ -134,6 +134,16 @@ export const bookSchema = z.object({
     .max(MAX_TICKETS_PER_BOOKING, `must be at most ${MAX_TICKETS_PER_BOOKING} per booking`),
 });
 
+/** ?ids=1,2,3 for the admin's booking summaries: 1-100 distinct positive ids. */
+export const summaryIdsSchema = z.object({
+  ids: z
+    .string({ message: 'is required, e.g. ids=1,2,3' })
+    .regex(/^\d{1,10}(,\d{1,10})*$/, 'must be comma-separated event ids, e.g. 1,2,3')
+    .transform((value) => [...new Set(value.split(',').map(Number))])
+    .refine((ids) => ids.length <= 100, 'must list at most 100 ids')
+    .refine((ids) => ids.every((id) => id >= 1 && Number.isSafeInteger(id)), 'must be positive ids'),
+});
+
 export const addSeatsSchema = z.object({ seats: wholeNumber(1, 1_000_000) });
 
 // ---- Search ----------------------------------------------------------------

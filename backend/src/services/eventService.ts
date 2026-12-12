@@ -92,6 +92,11 @@ export class EventService {
   }
 
   /** How many bookings an event has, for the admin's delete decision. */
+  /** Admin list: booked seats for the events on screen (unknown ids just get zeros). */
+  bookingSummaries(ids: number[]): Record<number, BookingSummary> {
+    return this.bookings.summariesForEvents(ids);
+  }
+
   bookingSummary(id: number): BookingSummary {
     this.get(id);
     return this.bookings.summaryForEvent(id);
