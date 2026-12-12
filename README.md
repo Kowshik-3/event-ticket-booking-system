@@ -15,15 +15,16 @@ Primary journey: **log in → find an event → choose tickets → booking confi
 1. [Features](#features)
 2. [Prerequisites](#prerequisites)
 3. [Setup and running locally](#setup-and-running-locally)
-4. [Running the tests](#running-the-tests)
-5. [Configuration](#configuration)
-6. [API reference](#api-reference)
-7. [How it works](#how-it-works)
-8. [Project structure](#project-structure)
-9. [Screenshots](#screenshots)
-10. [Assumptions, limitations and deviations](#assumptions-limitations-and-deviations)
-11. [Troubleshooting](#troubleshooting)
-12. [My AI Usage](#my-ai-usage)
+4. [Production](#production)
+5. [Running the tests](#running-the-tests)
+6. [Configuration](#configuration)
+7. [API reference](#api-reference)
+8. [How it works](#how-it-works)
+9. [Project structure](#project-structure)
+10. [Screenshots](#screenshots)
+11. [Assumptions, limitations and deviations](#assumptions-limitations-and-deviations)
+12. [Troubleshooting](#troubleshooting)
+13. [My AI Usage](#my-ai-usage)
 
 ---
 
@@ -72,7 +73,7 @@ npm install
 copy .env.example .env      # macOS/Linux: cp .env.example .env
 ```
 
-Open `backend/.env` and set **`ADMIN_PASSWORD`** (8–128 characters) for the first admin account. `JWT_SECRET` can stay empty in development (a development-only fallback is used, with a warning), but it **must** be set when `NODE_ENV=production`.
+Open `backend/.env` and set **`ADMIN_PASSWORD`** (8–128 characters) for the first admin account. `JWT_SECRET` can stay empty in development (a development-only fallback is used, with a warning). In production it **must** be at least 32 random characters: see [Production](#production).
 
 ```powershell
 npm run seed     # creates the admin from ADMIN_EMAIL / ADMIN_PASSWORD and 7 sample events
@@ -91,13 +92,74 @@ npm run dev
 
 Open http://localhost:5173. The Vite dev server proxies `/api` to the backend, so the browser only talks to one origin. Log in as the admin from your `.env`, or create a customer account with **Create an account**.
 
-### Production build (optional)
+To try the frontend's production bundle locally, `npm run build` then `npm run preview` in `frontend/` serves it on http://localhost:4173, still proxying `/api`. This is only a local preview: for a real deployment, see [Production](#production).
+
+---
+
+## Production
+
+In production the API is compiled to plain JavaScript and run with `node`: no `tsx` or other dev tools at runtime. The recommended setup is **one process on one origin**: the API also serves the built frontend, so no CORS or proxy configuration is needed.
+
+### 1. Build
 
 ```powershell
 cd frontend
-npm run build      # type-checks, then builds into frontend/dist
-npm run preview    # serves the build on http://localhost:4173, still proxying /api
+npm ci
+npm run build                 # type-checks, then writes frontend/dist
+
+cd ..\backend
+npm ci
+npm run build                 # type-checks, then writes backend/dist (server.js, scripts/seed.js)
 ```
+
+On the server you can then reinstall the backend with runtime dependencies only: `npm ci --omit=dev`. `frontend/node_modules` isn't needed at runtime.
+
+### 2. Configure
+
+Create `backend/.env` from [`backend/.env.example`](backend/.env.example), or set real environment variables (they take precedence over `.env`). The minimum:
+
+```dotenv
+JWT_SECRET=<at least 32 random characters>
+STATIC_DIR=../frontend/dist
+DB_PATH=./data/ticketbooth.db
+PORT=4000
+```
+
+Generate a secret with:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+**The production server refuses to start** (exit code 1, with a message saying why) when `JWT_SECRET` is missing, shorter than 32 characters, or equal to the development fallback, or when `STATIC_DIR` has no `index.html`. The compiled server treats a missing `NODE_ENV` as `production`, so forgetting to set it can't silently enable the development secret. Only an explicit `NODE_ENV=development` does that.
+
+### 3. Seed and start
+
+Run these from the `backend` folder: relative paths such as `DB_PATH` and `STATIC_DIR` are resolved from the current folder.
+
+```powershell
+npm run seed:prod   # first deploy only: creates the admin (ADMIN_EMAIL / ADMIN_PASSWORD) and sample events
+npm start           # node dist/server.js
+```
+
+Open `http://<host>:4000`. Hashed files under `/assets` are cached for a year. `index.html` is never cached, so a new deploy shows up on the next page load. Any non-`/api` page path (for example `/bookings`) returns the app, so deep links and reloads work.
+
+### Alternative: reverse proxy
+
+To serve `frontend/dist` from nginx, Caddy or a CDN instead, leave `STATIC_DIR` unset. The API then serves only `/api`. Configure the proxy to:
+
+- forward `/api/*` to the API (for example `http://127.0.0.1:4000`), keeping the `/api` prefix;
+- serve `frontend/dist` for everything else, falling back to `index.html` for unknown paths;
+- terminate HTTPS.
+
+If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the frontend's exact origin.
+
+### Production checklist
+
+- Serve over **HTTPS** (via a proxy or load balancer). Tokens travel in the `Authorization` header.
+- Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
+- Back up the SQLite file (`DB_PATH`, plus its `-wal` file) regularly. Run **one** API process: SQLite lives in a single file.
+- Changing `JWT_SECRET` logs everyone out.
 
 ---
 
@@ -105,9 +167,10 @@ npm run preview    # serves the build on http://localhost:4173, still proxying /
 
 ```powershell
 cd backend
-npm test            # 144 tests
+npm test            # 158 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
+npm run build       # type-check + compile to backend/dist
 ```
 
 ```powershell
@@ -117,11 +180,11 @@ npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
 
-**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites.
+**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites, as generated on 2026-12-11 (before the production-configuration work, so 144 backend tests).
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 7 | 144 passed | 97.7 % |
+| Backend | 8 | 158 passed | see report |
 | Frontend | 9 | 56 passed | 94.9 % |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
@@ -134,7 +197,8 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
-| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config, helpers |
+| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules), helpers |
+| `staticFrontend.test.ts` | Serving the built frontend: index.html and deep links, asset caching, `/api` 404s untouched, missing `index.html` |
 
 ---
 
@@ -146,9 +210,11 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 |---|---|---|
 | `PORT` | `4000` | API port |
 | `DB_PATH` | `./data/ticketbooth.db` | SQLite file (created on first start) |
-| `JWT_SECRET` | dev-only fallback | Token signing secret. **Required** when `NODE_ENV=production` |
+| `NODE_ENV` | `development` with `npm run dev`; `production` for the compiled server (`npm start`) | Selects production rules |
+| `JWT_SECRET` | dev-only fallback (development only) | Token signing secret. **Required in production, at least 32 characters**, and never the dev fallback |
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
+| `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
 | `ADMIN_EMAIL` | `admin@ticketbooth.test` | First admin, created by `npm run seed` |
 | `ADMIN_PASSWORD` | — (required for seeding) | First admin's password |
 | `ADMIN_NAME` | `Box Office` | First admin's display name |
@@ -214,9 +280,10 @@ backend/
     repositories/  all SQL
     services/      auth, events, bookings (business rules)
     routes/        handlers + zod schemas
-    http/          auth middleware, errors, presenters, validation
+    http/          auth middleware, errors, presenters, validation, static frontend serving
     scripts/       seed.ts (CLI) + seedData.ts
   tests/           one file per feature + helpers.ts (test app, fake clock, sign-up helpers)
+  build.mjs        production build (esbuild) → dist/
 frontend/
   src/
     api/  auth/  components/  pages/  admin/  lib/  test/
@@ -255,7 +322,8 @@ prompts/           AI chat history (see "My AI Usage")
 |---|---|
 | Red alert "Could not reach the server" in the web app | Start the API (`cd backend && npm run dev`) and reload. Check `VITE_API_PROXY` if you changed the port. |
 | `npm run seed` says `ADMIN_PASSWORD must be 8-128 characters` | Set it in `backend/.env`. |
-| `JWT_SECRET must be set when NODE_ENV=production` | Set a long random `JWT_SECRET` in `backend/.env`. |
+| `Configuration error: JWT_SECRET must be set` / `must be at least 32 characters` / `must not be the development fallback` | The compiled server runs in production mode. Set a random `JWT_SECRET` of at least 32 characters (see [Production](#production)). For a local, non-production run of the compiled server only, set `NODE_ENV=development`. |
+| `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |
 | Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. |
 | `better-sqlite3` fails to install | It ships prebuilt binaries for current Node versions. On an unusual platform, install build tools (Python + a C++ compiler) and run `npm install` again. |
 | Start again with fresh data | Stop the API, delete `backend/data/`, then run `npm run seed`. |

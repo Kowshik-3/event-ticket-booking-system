@@ -4,6 +4,7 @@ import type { DB } from './db/connection';
 import { systemClock, type Clock } from './domain/clock';
 import { requireAuth } from './http/auth';
 import { errorHandler, notFoundHandler, type ErrorLogger } from './http/errors';
+import { staticFrontend } from './http/staticFrontend';
 import { BookingRepository } from './repositories/bookingRepository';
 import { EventRepository } from './repositories/eventRepository';
 import { UserRepository } from './repositories/userRepository';
@@ -23,6 +24,8 @@ export interface AppDependencies {
   /** bcrypt cost factor. 10 by default; tests lower it to stay fast. */
   bcryptRounds?: number;
   logger?: ErrorLogger;
+  /** Built frontend to serve from the same origin (production). Omit for API only. */
+  staticDir?: string;
 }
 
 /**
@@ -57,6 +60,10 @@ export function createApp(deps: AppDependencies): Express {
   app.use('/api/auth', authRoutes(authService));
   app.use('/api/events', authenticated, eventRoutes(eventService, bookingService));
   app.use('/api/bookings', authenticated, bookingRoutes(bookingService));
+
+  if (deps.staticDir) {
+    app.use(staticFrontend(deps.staticDir));
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler(deps.logger));

@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config';
+import { DEV_ONLY_JWT_SECRET, loadConfig, MIN_PRODUCTION_SECRET_LENGTH } from '../src/config';
 import { hasAtMostTwoDecimals, paiseToRupees, rupeesToPaise } from '../src/domain/money';
 import { escapeLike } from '../src/repositories/eventRepository';
 import { SAMPLE_EVENTS, seedDatabase } from '../src/scripts/seedData';
@@ -87,8 +87,50 @@ describe('infrastructure', () => {
   });
 
   describe('config', () => {
+    const STRONG_SECRET = 'x'.repeat(MIN_PRODUCTION_SECRET_LENGTH);
+
     it('requires JWT_SECRET in production', () => {
       expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow('JWT_SECRET must be set');
+      expect(() => loadConfig({ NODE_ENV: 'production', JWT_SECRET: '   ' })).toThrow('JWT_SECRET must be set');
+    });
+
+    it('rejects a short JWT_SECRET in production', () => {
+      expect(() =>
+        loadConfig({ NODE_ENV: 'production', JWT_SECRET: 'x'.repeat(MIN_PRODUCTION_SECRET_LENGTH - 1) }),
+      ).toThrow(`at least ${MIN_PRODUCTION_SECRET_LENGTH} characters`);
+    });
+
+    it('rejects the development fallback secret in production', () => {
+      expect(() => loadConfig({ NODE_ENV: 'production', JWT_SECRET: DEV_ONLY_JWT_SECRET })).toThrow(
+        'development fallback',
+      );
+    });
+
+    it('accepts a strong JWT_SECRET in production and never flags the dev secret', () => {
+      expect(loadConfig({ NODE_ENV: 'production', JWT_SECRET: STRONG_SECRET })).toMatchObject({
+        isProduction: true,
+        jwtSecret: STRONG_SECRET,
+        usingDevSecret: false,
+      });
+    });
+
+    it('treats a missing NODE_ENV as production when the build says so', () => {
+      expect(() => loadConfig({}, { defaultNodeEnv: 'production' })).toThrow('JWT_SECRET must be set');
+      expect(loadConfig({ NODE_ENV: 'development' }, { defaultNodeEnv: 'production' }).isProduction).toBe(false);
+    });
+
+    it('uses the development fallback secret only outside production', () => {
+      expect(loadConfig({})).toMatchObject({
+        nodeEnv: 'development',
+        isProduction: false,
+        jwtSecret: DEV_ONLY_JWT_SECRET,
+        usingDevSecret: true,
+      });
+    });
+
+    it('reads STATIC_DIR, and leaves it unset by default', () => {
+      expect(loadConfig({}).staticDir).toBeUndefined();
+      expect(loadConfig({ STATIC_DIR: ' ../frontend/dist ' }).staticDir).toBe('../frontend/dist');
     });
 
     it('applies documented defaults', () => {

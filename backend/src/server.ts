@@ -1,23 +1,46 @@
 import 'dotenv/config';
 import { createApp } from './app';
-import { loadConfig } from './config';
+import { loadConfig, type AppConfig } from './config';
 import { openDatabase } from './db/connection';
+import { assertStaticDir } from './http/staticFrontend';
 
-const config = loadConfig();
+/**
+ * Replaced with "production" by the production build (see `npm run build`), so the
+ * compiled server never falls back to development settings when NODE_ENV is unset.
+ * Undefined when running the TypeScript source with tsx (`npm run dev`).
+ */
+declare const __TICKETBOOTH_BUILD_ENV__: string | undefined;
+const buildEnv = typeof __TICKETBOOTH_BUILD_ENV__ === 'string' ? __TICKETBOOTH_BUILD_ENV__ : undefined;
+
+let config: AppConfig;
+try {
+  config = loadConfig(process.env, { defaultNodeEnv: buildEnv });
+  // Checked before the database is opened, so a bad setting has no side effects.
+  if (config.staticDir) assertStaticDir(config.staticDir);
+} catch (error) {
+  console.error(`Configuration error: ${error instanceof Error ? error.message : String(error)}`);
+  console.error('The server was not started. See backend/.env.example and the README "Production" section.');
+  process.exit(1);
+}
+
+if (config.usingDevSecret) {
+  console.warn('JWT_SECRET is not set: using the development-only fallback secret. Never do this in production.');
+}
+
 const db = openDatabase(config.dbPath);
 const app = createApp({
   db,
   jwtSecret: config.jwtSecret,
   jwtExpiresIn: config.jwtExpiresIn,
   clientOrigin: config.clientOrigin,
+  staticDir: config.staticDir,
 });
 
-if (!process.env.JWT_SECRET) {
-  console.warn('JWT_SECRET is not set: using the development-only fallback secret.');
-}
-
 const server = app.listen(config.port, () => {
-  console.log(`Ticketbooth API listening on http://localhost:${config.port} (database: ${config.dbPath})`);
+  const serving = config.staticDir ? `, serving frontend from ${config.staticDir}` : '';
+  console.log(
+    `Ticketbooth API listening on http://localhost:${config.port} (${config.nodeEnv}, database: ${config.dbPath}${serving})`,
+  );
 });
 
 function shutdown(signal: string) {
