@@ -645,6 +645,6 @@ No other AI tool wrote code for this repository.
 - The most useful thing I did was ask "what could still go wrong?" before closing each task. The edge cases found that way, such as duplicate bookings after a lost response or a dev secret slipping into production, are exactly what a quick happy-path test misses.
 - AI made it practical to cover far more ground than I could have alone: security hardening, accessibility audits, regression tests, documentation. Judging what was good enough, and what to defer, stayed my job.
 
-**Commit history and co-authorship:** all 28 commits in this repository were made with AI assistance. Each ends with a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer.
+**Commit history and co-authorship:** every commit in this repository was made with AI assistance. Each ends with a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer.
 
 **Chat history:** the `prompts/` folder contains both Claude Code sessions as originally saved (`.jsonl`). The only redactions are my email address, my local username in file paths, generated test passwords and secrets, and one session token.
