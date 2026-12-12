@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEV_ONLY_JWT_SECRET, loadConfig, MIN_PRODUCTION_SECRET_LENGTH } from '../src/config';
+import { DEV_ONLY_JWT_SECRET, loadConfig, MIN_PRODUCTION_SECRET_LENGTH, parseTrustProxy } from '../src/config';
 import { hasAtMostTwoDecimals, paiseToRupees, rupeesToPaise } from '../src/domain/money';
 import { escapeLike } from '../src/repositories/eventRepository';
 import { SAMPLE_EVENTS, seedDatabase } from '../src/scripts/seedData';
@@ -193,5 +193,25 @@ describe('infrastructure', () => {
     it('escapes LIKE wildcards', () => {
       expect(escapeLike('50%_off\\')).toBe('50\\%\\_off\\\\');
     });
+  });
+});
+
+describe('TRUST_PROXY (TB-04)', () => {
+  it.each([
+    [undefined, false],
+    ['', false],
+    ['false', false],
+    ['TRUE', true],
+    ['1', 1],
+    [' 2 ', 2],
+    ['loopback', 'loopback'],
+    ['10.0.0.0/8', '10.0.0.0/8'],
+  ] as const)('%j → %j', (value, expected) => {
+    expect(parseTrustProxy(value)).toBe(expected);
+  });
+
+  it('is off unless configured', () => {
+    expect(loadConfig({}).trustProxy).toBe(false);
+    expect(loadConfig({ TRUST_PROXY: 'loopback' }).trustProxy).toBe('loopback');
   });
 });

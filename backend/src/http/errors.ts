@@ -54,6 +54,7 @@ export interface ErrorLogger {
 export function errorHandler(logger: ErrorLogger = console): ErrorRequestHandler {
   return (error, req, res, _next) => {
     if (error instanceof HttpError) {
+      if (typeof error.extra?.retryAfterSeconds === 'number') res.set('Retry-After', String(error.extra.retryAfterSeconds));
       res.status(error.status).json({
         ...error.extra,
         error: error.message,

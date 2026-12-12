@@ -35,6 +35,7 @@ const app = createApp({
   jwtExpiresIn: config.jwtExpiresIn,
   clientOrigin: config.clientOrigin,
   staticDir: config.staticDir,
+  trustProxy: config.trustProxy,
   requestLog: jsonLinesSink,
 });
 

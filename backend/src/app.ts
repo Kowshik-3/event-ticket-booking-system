@@ -6,6 +6,7 @@ import { requireAuth } from './http/auth';
 import { errorHandler, notFoundHandler, type ErrorLogger } from './http/errors';
 import { healthCheck } from './http/health';
 import { REQUEST_ID_HEADER, requestId, requestLogger, type RequestLogSink } from './http/requestLogging';
+import { DEFAULT_AUTH_RATE_LIMITS, type AuthRateLimits } from './http/rateLimit';
 import { staticFrontend } from './http/staticFrontend';
 import { BookingRepository } from './repositories/bookingRepository';
 import { EventRepository } from './repositories/eventRepository';
@@ -30,6 +31,10 @@ export interface AppDependencies {
   requestLog?: RequestLogSink;
   /** Built frontend to serve from the same origin (production). Omit for API only. */
   staticDir?: string;
+  /** Limits on login and registration attempts. Defaults to DEFAULT_AUTH_RATE_LIMITS; false turns them off. */
+  authRateLimits?: AuthRateLimits | false;
+  /** Express "trust proxy" setting, so req.ip is the real client behind a reverse proxy. Off by default. */
+  trustProxy?: boolean | number | string;
 }
 
 /**
@@ -55,6 +60,7 @@ export function createApp(deps: AppDependencies): Express {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', deps.trustProxy ?? false);
   app.use(requestId);
   if (deps.requestLog) app.use(requestLogger(deps.requestLog));
   app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173', exposedHeaders: [REQUEST_ID_HEADER] }));
@@ -63,7 +69,7 @@ export function createApp(deps: AppDependencies): Express {
   app.get('/api/health', healthCheck(deps.db, logger));
 
   const authenticated = requireAuth(authService);
-  app.use('/api/auth', authRoutes(authService));
+  app.use('/api/auth', authRoutes(authService, clock, deps.authRateLimits ?? DEFAULT_AUTH_RATE_LIMITS));
   app.use('/api/events', authenticated, eventRoutes(eventService, bookingService));
   app.use('/api/bookings', authenticated, bookingRoutes(bookingService));
 

@@ -112,4 +112,36 @@ describe('AuthPage', () => {
     expect(screen.getByRole('heading', { name: 'Create an account' })).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toBeInTheDocument();
   });
+
+  it('explains a login rate limit (429) and lets the user try again later', async () => {
+    const user = userEvent.setup();
+    const message = 'Too many failed login attempts. Please wait and try again in 15 minutes.';
+    vi.mocked(api.login).mockRejectedValueOnce(new ApiError(429, message)).mockResolvedValueOnce({ token: 'abc', user: customer });
+    renderWithProviders(<AppRoutes />, { route: '/login' });
+
+    await user.type(screen.getByLabelText('Email'), 'asha@example.com');
+    await user.type(screen.getByLabelText('Password'), 'correct-horse');
+    await user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByRole('heading', { name: /What's on next, Asha\?/ })).toBeInTheDocument();
+  });
+
+  it('explains a registration rate limit (429)', async () => {
+    const user = userEvent.setup();
+    const message = 'Too many accounts have been created from your network recently. Please wait and try again in 60 minutes.';
+    vi.mocked(api.register).mockRejectedValue(new ApiError(429, message));
+    renderWithProviders(<AppRoutes />, { route: '/register' });
+
+    await user.type(screen.getByLabelText('Name'), 'Asha');
+    await user.type(screen.getByLabelText('Email'), 'asha@example.com');
+    await user.type(screen.getByLabelText('Password'), 'long-enough-pw');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(session.getToken()).toBeNull();
+  });
 });

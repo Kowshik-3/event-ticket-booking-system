@@ -1,10 +1,10 @@
-import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { isUniqueViolation } from '../db/connection';
 import type { Clock } from '../domain/clock';
 import type { User } from '../domain/types';
 import type { UserRepository } from '../repositories/userRepository';
 import { conflict, unauthorized } from '../http/errors';
+import { passwordHasher as defaultHasher, type PasswordHasher } from './passwordHasher';
 
 export interface AuthSettings {
   jwtSecret: string;
@@ -33,25 +33,24 @@ const INVALID_SESSION = 'Your session is invalid or has expired';
 
 /** Registration, login and token handling. */
 export class AuthService {
-  /** Compared against when an email is unknown, so both failure paths take similar time. */
-  private readonly dummyHash: string;
+  /** Compared against when an email is unknown, so both failure paths take similar time. Made on first use. */
+  private dummyHash: Promise<string> | undefined;
 
   constructor(
     private readonly users: UserRepository,
     private readonly clock: Clock,
     private readonly settings: AuthSettings,
-  ) {
-    this.dummyHash = bcrypt.hashSync('not-a-real-password', settings.bcryptRounds);
-  }
+    private readonly hasher: PasswordHasher = defaultHasher,
+  ) {}
 
   /** Always creates a customer: there is no way to become an admin through the API. */
-  register(input: RegisterInput): AuthResult {
+  async register(input: RegisterInput): Promise<AuthResult> {
     const email = input.email.trim().toLowerCase();
     if (this.users.findByEmail(email)) {
       throw conflict('That email is already registered');
     }
 
-    const passwordHash = bcrypt.hashSync(input.password, this.settings.bcryptRounds);
+    const passwordHash = await this.hasher.hash(input.password, this.settings.bcryptRounds);
     try {
       const user = this.users.create({
         name: input.name.trim(),
@@ -68,9 +67,9 @@ export class AuthService {
   }
 
   /** Same 401 for an unknown email and a wrong password, so emails can't be probed. */
-  login(input: LoginInput): AuthResult {
+  async login(input: LoginInput): Promise<AuthResult> {
     const user = this.users.findByEmail(input.email.trim().toLowerCase());
-    const passwordMatches = bcrypt.compareSync(input.password, user?.passwordHash ?? this.dummyHash);
+    const passwordMatches = await this.hasher.compare(input.password, user?.passwordHash ?? (await this.getDummyHash()));
     if (!user || !passwordMatches) {
       throw unauthorized(INVALID_CREDENTIALS);
     }
@@ -110,6 +109,11 @@ export class AuthService {
     const user = this.users.findById(this.verifyToken(token));
     if (!user) throw unauthorized(INVALID_SESSION);
     return user;
+  }
+
+  private getDummyHash(): Promise<string> {
+    this.dummyHash ??= this.hasher.hash('not-a-real-password', this.settings.bcryptRounds);
+    return this.dummyHash;
   }
 
   private nowInSeconds(): number {

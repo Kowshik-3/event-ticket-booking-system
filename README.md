@@ -154,12 +154,15 @@ To serve `frontend/dist` from nginx, Caddy or a CDN instead, leave `STATIC_DIR` 
 
 If the frontend and API end up on different origins, set `CLIENT_ORIGIN` to the frontend's exact origin.
 
+Set `TRUST_PROXY` (for example `TRUST_PROXY=1` for one proxy in front of the API, or `loopback` when it runs on the same machine). Otherwise the API sees every visitor as the proxy's address, and the [login limits](#login-and-registration-limits) treat them all as one client. Don't set it when nothing sits in front of the API: clients could then fake their address with an `X-Forwarded-For` header.
+
 ### Production checklist
 
 - Serve over **HTTPS** (via a proxy or load balancer). Tokens travel in the `Authorization` header.
 - Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
 - Schedule `npm run backup:prod` (see [Database: migrations, backups and restore](#database-migrations-backups-and-restore)) and keep copies off the server. Don't copy the `.db` file by hand while the API is running: it misses data still in the `-wal` file. Run **one** API process: SQLite lives in a single file.
 - Changing `JWT_SECRET` logs everyone out.
+- Behind a reverse proxy or load balancer, set `TRUST_PROXY` so login limits apply per visitor, not to everyone at once.
 - Point your load balancer or uptime monitor at `GET /api/health`. It returns 503 when the database can't be queried.
 
 ### Database: migrations, backups and restore
@@ -191,6 +194,22 @@ Restore first checks that the file is an intact Ticketbooth database that isn't 
 
 **Adding a schema change.** Append a migration to `backend/src/db/migrations.ts` with the next version number. Never edit a migration that has already shipped (that includes `schema.ts`, which is migration 1). Add a test that runs it against a database with existing data. Then deploy as usual: the server migrates on startup. Run `npm run backup:prod` first so there's a copy from before the change.
 
+### Login and registration limits
+
+Login and registration are rate-limited, in memory, to stop password guessing and mass sign-ups:
+
+| What | Limit | Counts |
+| --- | --- | --- |
+| Failed logins for one email from one address | 5 per 15 minutes | Wrong password or unknown email. A successful login clears them. |
+| Failed logins from one address, any email | 30 per 15 minutes | Same. Successful logins never count, so a busy office or campus network isn't blocked. |
+| Registrations from one address | 20 per hour | Every attempt that passes form validation, including "email already registered". |
+
+Past a limit the API answers `429` with a `Retry-After` header and `{ "error": "Too many failed login attempts. Please wait and try again in 12 minutes.", "retryAfterSeconds": 720 }`, and the login or registration form shows that message. While an account is locked even the right password gets `429`, otherwise guessing could continue. Someone guessing from elsewhere can't lock the real user out: the account limit is per email *and* address. Malformed requests are rejected before they reach the password check and don't count.
+
+The counters live in the API process (the app runs as one process, see above) and reset when it restarts. Behind a reverse proxy, set `TRUST_PROXY` so each visitor is counted separately.
+
+Password hashing (bcrypt, cost 10, about 0.1 s per hash) runs on worker threads, so a burst of logins doesn't stall other requests. Existing password hashes keep working.
+
 ### Logs and request IDs
 
 The server writes **one JSON line per request** to stdout, ready for any log collector:
@@ -209,7 +228,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 216 tests
+npm test            # 253 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -217,7 +236,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 61 tests
+npm test            # 63 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -226,8 +245,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 11 | 216 passed | see report |
-| Frontend | 9 | 61 passed | see report |
+| Backend | 13 | 253 passed | see report |
+| Frontend | 9 | 63 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -237,12 +256,14 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
 | `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
+| `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, proxy headers, memory bounds |
+| `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
-| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules), helpers |
+| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules and `TRUST_PROXY`), helpers |
 | `staticFrontend.test.ts` | Serving the built frontend: index.html and deep links, asset caching, `/api` 404s untouched, missing `index.html` |
 
 ---
@@ -260,6 +281,7 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
 | `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
+| `TRUST_PROXY` | unset (off) | Set behind a reverse proxy so the real client address is used (login limits, logs): `1` (one proxy), `true`, or addresses like `loopback`. Leave unset otherwise |
 | `ADMIN_EMAIL` | `admin@ticketbooth.test` | First admin, created by `npm run seed` |
 | `ADMIN_PASSWORD` | — (required for seeding) | First admin's password |
 | `ADMIN_NAME` | `Box Office` | First admin's display name |
@@ -276,8 +298,8 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 | Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | anyone | `{ "status": "ok", "database": "ok" }`, or 503 `{ "status": "error", "database": "unreachable" }` when the database can't be queried |
-| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user }` (always role `user`) |
-| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user }` |
+| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user }` (always role `user`). 429 past the [registration limit](#login-and-registration-limits) |
+| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user }`. 429 after too many failed attempts |
 | GET | `/api/events` | logged in | Upcoming events, soonest first |
 | GET | `/api/events/search` | logged in | `q`, `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `includePast` |
 | GET | `/api/events/:id` | logged in | One event |
@@ -325,9 +347,9 @@ backend/
     db/            connection, schema, migrations (user_version), backup + restore
     domain/        types, money (paise) and clock
     repositories/  all SQL
-    services/      auth, events, bookings (business rules)
+    services/      auth, events, bookings (business rules), bcrypt worker pool
     routes/        handlers + zod schemas
-    http/          auth middleware, errors, presenters, validation, static frontend serving
+    http/          auth middleware, errors, presenters, validation, rate limits, static frontend serving
     scripts/       CLIs: seed, migrate, backup, restore (+ seedData.ts)
   tests/           one file per feature + helpers.ts (test app, fake clock, sign-up helpers)
   build.mjs        production build (esbuild) → dist/

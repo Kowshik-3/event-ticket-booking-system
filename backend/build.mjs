@@ -9,6 +9,8 @@ rmSync('dist', { recursive: true, force: true });
 await build({
   entryPoints: [
     'src/server.ts',
+    // Its own file: run in worker threads by src/services/passwordHasher.ts.
+    'src/services/passwordWorker.ts',
     'src/scripts/seed.ts',
     'src/scripts/migrate.ts',
     'src/scripts/backup.ts',

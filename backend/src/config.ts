@@ -15,6 +15,8 @@ export interface AppConfig {
   clientOrigin: string;
   /** Folder with the built frontend (frontend/dist) to serve, or undefined for API only. */
   staticDir: string | undefined;
+  /** Express "trust proxy": false (default), true, a hop count, or addresses like "loopback". */
+  trustProxy: boolean | number | string;
 }
 
 export interface ConfigOptions {
@@ -66,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: Config
     jwtExpiresIn: env.JWT_EXPIRES_IN?.trim() || '8h',
     clientOrigin: env.CLIENT_ORIGIN?.trim() || 'http://localhost:5173',
     staticDir: env.STATIC_DIR?.trim() || undefined,
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
   };
 }
 
@@ -80,4 +83,16 @@ function assertStrongSecret(secret: string | undefined, context: string): assert
   if (secret === DEV_ONLY_JWT_SECRET) {
     throw new Error(`JWT_SECRET must not be the development fallback secret ${context}`);
   }
+}
+
+/**
+ * TRUST_PROXY: unset or "false" → off; "true" → trust every proxy; "1", "2", … → that
+ * many hops; anything else (e.g. "loopback" or "10.0.0.0/8") is passed to Express as-is.
+ */
+export function parseTrustProxy(value: string | undefined): boolean | number | string {
+  const v = value?.trim();
+  if (!v || v.toLowerCase() === 'false') return false;
+  if (v.toLowerCase() === 'true') return true;
+  if (/^\d+$/.test(v)) return Number(v);
+  return v;
 }
