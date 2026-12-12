@@ -34,7 +34,7 @@ describe('MyBookingsPage', () => {
     renderWithProviders(<MyBookingsPage />, { user: customer });
     await screen.findByText('Kolkata Derby');
 
-    expect(screen.getAllByRole('button', { name: 'Cancel booking' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Cancel booking/ })).toHaveLength(1);
   });
 
   it('cancels after a second "Yes, cancel" click and moves the ticket (S4)', async () => {
@@ -43,10 +43,10 @@ describe('MyBookingsPage', () => {
     vi.mocked(api.cancelBooking).mockResolvedValue({ ...upcoming, status: 'cancelled', cancelledAt: new Date().toISOString() });
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
     expect(api.cancelBooking).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Keep it' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    expect(screen.getByRole('button', { name: /^Keep it/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
 
     expect(api.cancelBooking).toHaveBeenCalledWith(31);
     expect(await screen.findByText('Cancelled. 2 seats went back on sale.')).toBeInTheDocument();
@@ -59,10 +59,10 @@ describe('MyBookingsPage', () => {
     vi.mocked(api.myBookings).mockResolvedValue([upcoming]);
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
-    await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
+    await user.click(screen.getByRole('button', { name: /^Keep it/ }));
 
-    expect(screen.getByRole('button', { name: 'Cancel booking' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Cancel booking/ })).toBeInTheDocument();
     expect(api.cancelBooking).not.toHaveBeenCalled();
   });
 
@@ -74,8 +74,8 @@ describe('MyBookingsPage', () => {
     );
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('can no longer be cancelled');
   });

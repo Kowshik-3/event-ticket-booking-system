@@ -201,8 +201,8 @@ describe('My bookings page', () => {
     vi.mocked(api.cancelBooking).mockRejectedValue(offline());
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
 
     // The refreshed list shows the truth: the booking moved to "Past and cancelled".
     const history = await screen.findByRole('region', { name: 'Past and cancelled' });
@@ -217,13 +217,13 @@ describe('My bookings page', () => {
     vi.mocked(api.cancelBooking).mockRejectedValueOnce(unavailable()).mockResolvedValueOnce({ ...upcoming, status: 'cancelled', cancelledAt: new Date().toISOString() });
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       `${UNAVAILABLE_MESSAGE} We've refreshed your bookings: if this one still shows as confirmed, it wasn't cancelled, and trying again is safe.`,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
     expect(await screen.findByText(/Cancelled\. 2 seats went back on sale\./)).toBeInTheDocument();
     expect(api.cancelBooking).toHaveBeenCalledTimes(2);
   });
@@ -235,8 +235,8 @@ describe('My bookings page', () => {
     vi.mocked(api.cancelBooking).mockRejectedValue(new ApiError(409, 'This booking is already cancelled'));
     renderWithProviders(<MyBookingsPage />, { user: customer });
 
-    await user.click(await screen.findByRole('button', { name: 'Cancel booking' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    await user.click(await screen.findByRole('button', { name: /^Cancel booking/ }));
+    await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
 
     const history = await screen.findByRole('region', { name: 'Past and cancelled' });
     await waitFor(() => expect(within(history).getByText('CANCELLED')).toBeInTheDocument());

@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '../api/client';
 import { CATEGORIES, type Category, type EventDetailsInput, type EventInput, type TicketEvent } from '../api/types';
+import { useDialogGuard } from '../components/Dialog';
 import { Alert, Field } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { fromLocalInputValue, toLocalInputValue } from '../lib/format';
+import { useFocusFirstInvalid } from '../lib/hooks';
 
 interface FormValues {
   code: string;
@@ -99,6 +101,12 @@ export function EventForm({
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusFirstInvalid = useFocusFirstInvalid(formRef);
+  // Closing with unsaved changes asks first; nothing closes while saving (TB-07).
+  const [initial] = useState(() => valuesFrom(event));
+  const dirty = (Object.keys(initial) as (keyof FormValues)[]).some((key) => values[key] !== initial[key]);
+  const requestClose = useDialogGuard(submitting, dirty);
 
   // Editing a field clears its error, so several can be corrected before saving again.
   const set = (patch: Partial<FormValues>) => {
@@ -140,7 +148,10 @@ export function EventForm({
     const found = validate(values, isCreate, !isCreate && values.startsAt !== valuesFrom(event).startsAt);
     setErrors(found);
     setFormError(null);
-    if (Object.keys(found).length) return;
+    if (Object.keys(found).length) {
+      focusFirstInvalid();
+      return;
+    }
 
     const body = buildBody();
     if (Object.keys(body).length === 0) {
@@ -157,6 +168,7 @@ export function EventForm({
         const { fields, unmatched } = err.fieldErrorsFor(FIELD_LABELS);
         setErrors(fields as Errors);
         if (unmatched || Object.keys(fields).length === 0) setFormError(err.message);
+        focusFirstInvalid();
       } else if (err instanceof ApiError && err.outcomeUnknown) {
         // Saving changes is safe to repeat; creating is protected by the unique event code.
         setFormError(
@@ -173,8 +185,12 @@ export function EventForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="grid gap-4 sm:grid-cols-2">
-      <Field label="Code" htmlFor="code" error={errors.code}>
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="grid gap-4 sm:grid-cols-2">
+      <p className="text-xs text-muted sm:col-span-2">
+        Fields marked <span aria-hidden="true">*</span>
+        <span className="sr-only">with an asterisk</span> are required.
+      </p>
+      <Field label="Code" htmlFor="code" error={errors.code} required>
         <input
           id="code"
           className="field-input font-mono uppercase"
@@ -184,7 +200,7 @@ export function EventForm({
           maxLength={24}
         />
       </Field>
-      <Field label="Category" htmlFor="category" error={errors.category}>
+      <Field label="Category" htmlFor="category" error={errors.category} required>
         <select
           id="category"
           className="field-input"
@@ -199,12 +215,12 @@ export function EventForm({
         </select>
       </Field>
       <div className="sm:col-span-2">
-        <Field label="Name" htmlFor="event-name" error={errors.name}>
+        <Field label="Name" htmlFor="event-name" error={errors.name} required>
           <input id="event-name" className="field-input" value={values.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
         </Field>
       </div>
       <div className="sm:col-span-2">
-        <Field label="Venue" htmlFor="venue" error={errors.venue}>
+        <Field label="Venue" htmlFor="venue" error={errors.venue} required>
           <input id="venue" className="field-input" value={values.venue} maxLength={120} onChange={(e) => set({ venue: e.target.value })} />
         </Field>
       </div>
@@ -220,7 +236,7 @@ export function EventForm({
           />
         </Field>
       </div>
-      <Field label="Starts at" htmlFor="startsAt" error={errors.startsAt}>
+      <Field label="Starts at" htmlFor="startsAt" error={errors.startsAt} required>
         <input
           id="startsAt"
           type="datetime-local"
@@ -229,7 +245,7 @@ export function EventForm({
           onChange={(e) => set({ startsAt: e.target.value })}
         />
       </Field>
-      <Field label="Price (₹)" htmlFor="price" error={errors.price}>
+      <Field label="Price (₹)" htmlFor="price" error={errors.price} required>
         <input
           id="price"
           type="number"
@@ -242,7 +258,7 @@ export function EventForm({
         />
       </Field>
       {isCreate && (
-        <Field label="Seats" htmlFor="seatsAvailable" error={errors.seatsAvailable}>
+        <Field label="Seats" htmlFor="seatsAvailable" error={errors.seatsAvailable} required>
           <input
             id="seatsAvailable"
             type="number"
@@ -263,7 +279,7 @@ export function EventForm({
       )}
 
       <div className="flex justify-end gap-2 sm:col-span-2">
-        <button type="button" className="btn-secondary" onClick={onCancel} disabled={submitting}>
+        <button type="button" className="btn-secondary" onClick={requestClose ?? onCancel} disabled={submitting}>
           Cancel
         </button>
         <button type="submit" className="btn-primary" disabled={submitting}>

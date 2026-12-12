@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { ApiError, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { session, type SessionNotice } from '../auth/session';
-import { Alert, Field, Logo } from '../components/ui';
+import { Alert, Field, Logo, SkipLink } from '../components/ui';
+import { useDocumentTitle, useFocusFirstInvalid } from '../lib/hooks';
 
 type Mode = 'login' | 'register';
 
@@ -45,6 +46,8 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [fieldErrors, setFieldErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusFirstInvalid = useFocusFirstInvalid(formRef);
   const clearFieldError = (field: keyof FormErrors) =>
     setFieldErrors((current) => {
       if (!(field in current)) return current;
@@ -55,6 +58,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
   // Why the last session ended (expired, revoked, or logged out in another tab), shown once.
   const [notice] = useState<SessionNotice | null>(() => session.notice());
   useEffect(() => session.dismissNotice(), []);
+  useDocumentTitle(mode === 'register' ? 'Create an account' : 'Log in');
 
   if (user) return <Navigate to={from} replace />;
 
@@ -65,7 +69,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
     const errors = validate(mode, name, email, password);
     setFieldErrors(errors);
     setFormError(null);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      focusFirstInvalid();
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -77,6 +84,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
         const { fields, unmatched } = err.fieldErrorsFor(FIELD_LABELS);
         setFieldErrors(fields);
         if (unmatched || Object.keys(fields).length === 0) setFormError(err.message);
+        focusFirstInvalid();
       } else {
         setFormError(errorMessage(err));
       }
@@ -86,11 +94,12 @@ export function AuthPage({ mode }: { mode: Mode }) {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
+      <SkipLink />
       <aside className="relative hidden overflow-hidden bg-ink p-12 text-card lg:flex lg:flex-col lg:justify-between">
         <Logo light />
         <div>
-          <p className="kicker mb-4">Admit one</p>
-          <h1 className="font-display text-6xl leading-[1.05] font-semibold">Good seats go first.</h1>
+          <p className="kicker mb-4 text-accent-light">Admit one</p>
+          <p className="font-display text-6xl leading-[1.05] font-semibold">Good seats go first.</p>
           <p className="mt-4 max-w-sm text-card/70">
             Concerts, conferences, matches and more. See what's on, check the seats left and book in a couple of
             clicks.
@@ -112,13 +121,13 @@ export function AuthPage({ mode }: { mode: Mode }) {
         </div>
       </aside>
 
-      <main className="flex items-center justify-center px-4 py-12 sm:px-8">
+      <main id="main" tabIndex={-1} className="flex items-center justify-center px-4 py-12 focus:outline-none sm:px-8">
         <div className="w-full max-w-sm">
           <div className="mb-8 lg:hidden">
             <Logo />
           </div>
           <p className="kicker">{isRegister ? 'New here' : 'Welcome back'}</p>
-          <h2 className="mt-1 font-display text-3xl font-semibold">{isRegister ? 'Create an account' : 'Log in'}</h2>
+          <h1 className="mt-1 font-display text-3xl font-semibold">{isRegister ? 'Create an account' : 'Log in'}</h1>
           <p className="mt-1 text-sm text-muted">
             {isRegister ? 'It takes less than a minute.' : 'Pick up where you left off.'}
           </p>
@@ -128,9 +137,9 @@ export function AuthPage({ mode }: { mode: Mode }) {
               {SESSION_NOTICES[notice]}
             </p>
           )}
-          <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
+          <form ref={formRef} onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
             {isRegister && (
-              <Field label="Name" htmlFor="name" error={fieldErrors.name}>
+              <Field label="Name" htmlFor="name" error={fieldErrors.name} required>
                 <input
                   id="name"
                   className="field-input"
@@ -140,11 +149,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
                     setName(e.target.value);
                     clearFieldError('name');
                   }}
-                  aria-invalid={!!fieldErrors.name}
                 />
               </Field>
             )}
-            <Field label="Email" htmlFor="email" error={fieldErrors.email}>
+            <Field label="Email" htmlFor="email" error={fieldErrors.email} required>
               <input
                 id="email"
                 type="email"
@@ -155,10 +163,9 @@ export function AuthPage({ mode }: { mode: Mode }) {
                   setEmail(e.target.value);
                   clearFieldError('email');
                 }}
-                aria-invalid={!!fieldErrors.email}
               />
             </Field>
-            <Field label="Password" htmlFor="password" error={fieldErrors.password}>
+            <Field label="Password" htmlFor="password" error={fieldErrors.password} required>
               <input
                 id="password"
                 type="password"
@@ -169,7 +176,6 @@ export function AuthPage({ mode }: { mode: Mode }) {
                   setPassword(e.target.value);
                   clearFieldError('password');
                 }}
-                aria-invalid={!!fieldErrors.password}
               />
             </Field>
 

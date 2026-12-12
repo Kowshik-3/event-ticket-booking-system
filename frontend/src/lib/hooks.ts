@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 /** The current time, refreshed every `intervalMs` so "has started" labels stay correct. */
 export function useNow(intervalMs = 60_000): Date {
@@ -18,4 +18,29 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
     return () => clearTimeout(timer);
   }, [value, delayMs]);
   return debounced;
+}
+
+/**
+ * After a failed submit, moves focus to the first field marked aria-invalid inside `ref`
+ * (TB-12): screen readers then read its label and error. Call the returned function after
+ * setting the errors; the focus happens once they are on screen.
+ */
+export function useFocusFirstInvalid(ref: RefObject<HTMLElement | null>): () => void {
+  const [request, setRequest] = useState(0);
+  useEffect(() => {
+    if (request === 0) return;
+    ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [request, ref]);
+  return useCallback(() => setRequest((n) => n + 1), []);
+}
+
+/** Sets the browser tab title to "<title> · Ticketbooth" while the page is shown (TB-21). */
+export function useDocumentTitle(title: string): void {
+  useEffect(() => {
+    const previous = document.title;
+    document.title = `${title} · Ticketbooth`;
+    return () => {
+      document.title = previous;
+    };
+  }, [title]);
 }

@@ -347,6 +347,16 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ---
 
+## Accessibility
+
+The web app aims for WCAG 2.1 AA.
+
+- **Dialogs**: focus moves to the first field when a dialog opens, Tab stays inside it, and focus returns to the button that opened it. The page behind doesn't scroll. Escape, the backdrop and ✕ close it, but not while it is saving. A form with unsaved changes asks "Discard your unsaved changes?" first. Each dialog is named by its title and described by its summary.
+- **Forms**: every error is linked to its field (`aria-describedby`) and the field is marked `aria-invalid`. Errors show an icon and read "Error: …", so they don't depend on colour. A failed submit moves focus to the first field with a problem. Required fields are marked with * and `aria-required`.
+- **Cancelling a booking**: the buttons name the event ("Cancel booking for Tughlaq"). Focus moves to "Keep it" when the question opens, back to "Cancel booking" when kept (Escape works too), and to the ticket once it is cancelled. Pressing "Yes, cancel" again while it runs sends nothing more.
+- **Page structure**: each page sets its tab title ("My bookings · Ticketbooth") and has one h1, including the login page at phone widths. A "Skip to main content" link comes first, and the header, navigation, main area and footer are landmarks.
+- **Contrast**: the accent is `#bf400c` (4.6:1 on the paper background, 5.3:1 under white text). Placeholders use the muted grey (5.8:1). Field borders are `#8f8678` (3.6:1). Disabled buttons are solid grey instead of faded, and past or cancelled items are no longer dimmed with opacity. A script that computes the contrast of every visible text element and field border found no failures on the events page, the booking dialog, the filter errors and My bookings.
+
 ## Running the tests
 
 ```powershell

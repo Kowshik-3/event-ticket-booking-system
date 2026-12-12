@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '../api/client';
 import { api } from '../api/endpoints';
 import type { BookingSummary, TicketEvent } from '../api/types';
@@ -21,15 +21,24 @@ export function AddSeatsDialog({
 }) {
   const [value, setValue] = useState('50');
   const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | undefined>();
   const [submitting, setSubmitting] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const seats = Number(value);
-    if (!Number.isInteger(seats) || seats < 1) {
-      setError('Enter a whole number of at least 1');
+    if (value.trim() === '' || !Number.isInteger(seats) || seats < 1) {
+      setFieldError('Enter a whole number of at least 1');
+      inputRef.current?.focus();
       return;
     }
+    if (seats > 1_000_000) {
+      setFieldError('Add at most 1,000,000 seats at a time');
+      inputRef.current?.focus();
+      return;
+    }
+    setFieldError(undefined);
     setSubmitting(true);
     setError(null);
     try {
@@ -49,21 +58,25 @@ export function AddSeatsDialog({
   }
 
   return (
-    <Dialog title="Add seats" onClose={onClose}>
+    <Dialog title="Add seats" onClose={onClose} busy={submitting} describedBy="add-seats-summary">
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-        <p className="text-sm text-muted">
+        <p id="add-seats-summary" className="text-sm text-muted">
           <span className="font-semibold text-ink">{event.name}</span> has{' '}
           <span className="font-mono">{event.seatsAvailable}</span> seats left.
         </p>
-        <Field label="Seats to add" htmlFor="seats">
+        <Field label="Seats to add" htmlFor="seats" error={fieldError} required>
           <input
+            ref={inputRef}
             id="seats"
             type="number"
             min={1}
             step={1}
             className="field-input font-mono"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setFieldError(undefined);
+            }}
           />
         </Field>
         {error && <Alert>{error}</Alert>}
@@ -161,9 +174,9 @@ export function DeleteEventDialog({
 
   if (blocked) {
     return (
-      <Dialog title="This event can't be deleted" onClose={onClose}>
+      <Dialog title="This event can't be deleted" onClose={onClose} describedBy="delete-blocked-summary">
         <div className="flex flex-col gap-4">
-          <p className="text-sm">
+          <p id="delete-blocked-summary" className="text-sm">
             {eventLabel} has <span className="font-semibold">{describeBookings(summary)}</span>.
           </p>
           <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -187,9 +200,9 @@ export function DeleteEventDialog({
   }
 
   return (
-    <Dialog title="Delete event?" onClose={onClose}>
+    <Dialog title="Delete event?" onClose={onClose} busy={submitting} describedBy="delete-summary">
       <div className="flex flex-col gap-4">
-        <p className="text-sm">This permanently deletes {eventLabel}.</p>
+        <p id="delete-summary" className="text-sm">This permanently deletes {eventLabel}.</p>
         {checking ? (
           <p className="text-sm text-muted" role="status">
             Checking for bookings…

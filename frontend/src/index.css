@@ -7,8 +7,13 @@
   --color-ink: #1c1917;
   --color-muted: #6b645a;
   --color-line: #e2d9c8;
-  --color-accent: #d9480f;
-  --color-accent-dark: #b03a0b;
+  /* WCAG AA (TB-11): accent text is 4.6:1 on paper and white text on accent 5.3:1. */
+  --color-accent: #bf400c;
+  --color-accent-dark: #9a330a;
+  /* Accent for text on the dark ink panels (7.4:1). */
+  --color-accent-light: #fb8c4a;
+  /* Form control borders: 3.6:1 against white, enough to see the field's edge. */
+  --color-field: #8f8678;
 
   --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -46,7 +51,8 @@
     @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
   }
   .btn-primary {
-    @apply bg-accent text-white hover:bg-accent-dark disabled:bg-muted disabled:hover:bg-muted;
+    /* Disabled: solid grey with white text (5.8:1) instead of a faded orange. */
+    @apply bg-accent text-white hover:bg-accent-dark disabled:bg-muted disabled:opacity-100 disabled:hover:bg-muted;
   }
   .btn-secondary {
     @apply border border-line bg-card text-ink hover:border-ink;
@@ -61,7 +67,7 @@
     @apply mb-1 block text-xs font-semibold tracking-wide text-muted uppercase;
   }
   .field-input {
-    @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none;
+    @apply w-full rounded-md border border-field bg-white px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none disabled:bg-paper aria-[invalid=true]:border-red-700;
   }
   .field-error {
     @apply mt-1 text-xs text-red-700;

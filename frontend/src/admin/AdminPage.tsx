@@ -5,7 +5,7 @@ import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { CategoryTag, ErrorPanel } from '../components/ui';
 import { formatDateTime, formatPrice, hasStarted } from '../lib/format';
-import { useNow } from '../lib/hooks';
+import { useDocumentTitle, useNow } from '../lib/hooks';
 import { AddSeatsDialog, DeleteEventDialog } from './AdminDialogs';
 import { EventForm } from './EventForm';
 
@@ -18,6 +18,7 @@ type DialogState =
 
 /** Box office: list, create, edit, delete events and add seats. */
 export function AdminPage() {
+  useDocumentTitle('Manage events');
   const { notify } = useToast();
   const now = useNow();
   const [includePast, setIncludePast] = useState(false);
@@ -139,7 +140,7 @@ export function AdminPage() {
               events.map((event) => {
                 const past = hasStarted(event.startsAt, now);
                 return (
-                  <tr key={event.id} className={`border-b border-dashed border-line last:border-0 ${past ? 'opacity-60' : ''}`}>
+                  <tr key={event.id} className={`border-b border-dashed border-line last:border-0 ${past ? 'bg-paper/60' : ''}`}>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <CategoryTag category={event.category} />

@@ -6,18 +6,29 @@ import type { Booking } from '../api/types';
 import { useToast } from '../components/Toast';
 import { Alert, CategoryTag, DateStub, ErrorPanel } from '../components/ui';
 import { bookingRef, formatDate, formatPrice, hasStarted, pluralize } from '../lib/format';
-import { useNow } from '../lib/hooks';
+import { useDocumentTitle, useNow } from '../lib/hooks';
 
 /** A booking can be cancelled while it is confirmed and its event hasn't started. */
 export const canCancel = (booking: Booking, now: Date) =>
   booking.status === 'confirmed' && !hasStarted(booking.event.startsAt, now);
 
 export function MyBookingsPage() {
+  useDocumentTitle('My bookings');
   const now = useNow();
   const { notify } = useToast();
   const [bookings, setBookings] = useState<Booking[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latest = useRef(0);
+  // A cancelled ticket moves to "Past and cancelled" (a new element): focus it there (TB-20).
+  const focusBooking = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusBooking.current === null || bookings === null) return;
+    const ticket = document.querySelector<HTMLElement>(`[data-booking-id="${focusBooking.current}"]`);
+    if (ticket) {
+      ticket.focus();
+      focusBooking.current = null;
+    }
+  }, [bookings]);
 
   /** Loads (or reloads) the list. Safe to repeat; only the newest answer is used. */
   const load = useCallback(async () => {
@@ -49,6 +60,7 @@ export function MyBookingsPage() {
   }
 
   function onCancelled(updated: Booking) {
+    focusBooking.current = updated.id;
     setBookings((list) => list?.map((b) => (b.id === updated.id ? updated : b)) ?? null);
     notify(`Cancelled. ${pluralize(updated.tickets, 'seat')} went back on sale.`);
   }
@@ -146,12 +158,36 @@ export function BookingTicket({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelled = booking.status === 'cancelled';
+  const eventName = booking.event.name;
+  // Focus (TB-20): into the question when it opens ("Keep it", the safe choice), back to
+  // "Cancel booking" when kept, and onto the ticket itself once cancelled.
+  const startRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useRef<'keep' | 'start' | null>(null);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    const target = focusNext.current;
+    focusNext.current = null;
+    if (target === 'keep') keepRef.current?.focus();
+    else if (target === 'start') startRef.current?.focus();
+  });
+
+  function openConfirm() {
+    focusNext.current = 'keep';
+    setConfirming(true);
+  }
+  function keep() {
+    focusNext.current = 'start';
+    setConfirming(false);
+  }
 
   /**
    * Trying again is safe: the server cancels a booking at most once (a repeat gets 409
    * "already cancelled" and returns no seats twice).
    */
   async function cancel() {
+    if (inFlight.current) return; // a second click while the first is on its way
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -171,12 +207,18 @@ export function BookingTicket({
         setError(errorMessage(err, "We couldn't cancel this booking. Please try again."));
       }
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <article className="card flex overflow-hidden" aria-label={`Booking ${bookingRef(booking.id)}`}>
+    <article
+      data-booking-id={booking.id}
+      tabIndex={-1}
+      className="card flex overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      aria-label={`Booking ${bookingRef(booking.id)}: ${eventName}, ${cancelled ? 'cancelled' : 'confirmed'}`}
+    >
       <DateStub startsAt={booking.event.startsAt} muted={cancelled} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
@@ -205,16 +247,50 @@ export function BookingTicket({
           </p>
           {canCancel(booking, now) &&
             (confirming ? (
-              <div className="flex gap-2">
-                <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setConfirming(false)} disabled={busy}>
-                  Keep it
-                </button>
-                <button type="button" className="btn-danger px-3 py-1.5" onClick={() => void cancel()} disabled={busy}>
-                  {busy ? 'Cancelling…' : 'Yes, cancel'}
-                </button>
+              <div
+                role="group"
+                aria-label={`Cancel your booking for ${eventName}?`}
+                className="flex flex-col gap-2 sm:items-end"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && !busy) {
+                    e.stopPropagation();
+                    keep();
+                  }
+                }}
+              >
+                <p className="text-sm font-semibold" aria-hidden="true">
+                  Cancel this booking?
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    ref={keepRef}
+                    type="button"
+                    className="btn-secondary px-3 py-1.5"
+                    onClick={keep}
+                    disabled={busy}
+                    aria-label={`Keep it: don't cancel ${eventName}`}
+                  >
+                    Keep it
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger px-3 py-1.5"
+                    onClick={() => void cancel()}
+                    disabled={busy}
+                    aria-label={busy ? `Cancelling booking for ${eventName}` : `Yes, cancel my booking for ${eventName}`}
+                  >
+                    {busy ? 'Cancelling…' : 'Yes, cancel'}
+                  </button>
+                </div>
               </div>
             ) : (
-              <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => setConfirming(true)}>
+              <button
+                ref={startRef}
+                type="button"
+                className="btn-secondary px-3 py-1.5"
+                onClick={openConfirm}
+                aria-label={`Cancel booking for ${eventName}`}
+              >
                 Cancel booking
               </button>
             ))}

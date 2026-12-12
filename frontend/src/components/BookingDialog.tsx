@@ -203,7 +203,7 @@ export function BookingDialog({
         : `You can add ${adjustedTo} more for this event, so we've changed your selection to ${adjustedTo}. Check it and confirm again.`;
 
   return (
-    <Dialog title="Book tickets" onClose={onClose}>
+    <Dialog title="Book tickets" onClose={onClose} busy={submitting} describedBy="booking-event-summary">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -211,7 +211,7 @@ export function BookingDialog({
         }}
         className="flex flex-col gap-4"
       >
-        <div className="rounded-lg border border-line bg-paper/60 p-3">
+        <div id="booking-event-summary" className="rounded-lg border border-line bg-paper/60 p-3">
           <div className="mb-1 flex items-center gap-2">
             <CategoryTag category={event.category} />
             <span className="font-mono text-[11px] text-muted">{event.code}</span>
@@ -251,6 +251,7 @@ export function BookingDialog({
               </button>
               <input
                 id="tickets"
+                data-autofocus
                 type="number"
                 inputMode="numeric"
                 min={1}

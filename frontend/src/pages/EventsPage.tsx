@@ -9,7 +9,7 @@ import { useToast } from '../components/Toast';
 import { ErrorPanel } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { firstName, localDayBoundary, pluralize } from '../lib/format';
-import { useNow } from '../lib/hooks';
+import { useDocumentTitle, useNow } from '../lib/hooks';
 
 export interface Filters {
   q: string;
@@ -122,6 +122,7 @@ export const SEARCH_DEBOUNCE_MS = 300;
 
 /** The dashboard: search and filters, upcoming events, and booking. */
 export function EventsPage() {
+  useDocumentTitle('Events');
   const { user } = useAuth();
   const { notify } = useToast();
   const now = useNow();
@@ -359,6 +360,7 @@ export function EventsPage() {
         </div>
       )}
 
+      <h2 className="sr-only">{filtered ? 'Search results' : 'Upcoming events'}</h2>
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading events">
           {Array.from({ length: 4 }, (_, i) => (
