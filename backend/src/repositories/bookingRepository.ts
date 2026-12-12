@@ -11,6 +11,7 @@ interface BookingRow {
   status: BookingStatus;
   booked_at: string;
   cancelled_at: string | null;
+  request_key: string | null;
 }
 
 interface BookingWithEventRow extends BookingRow {
@@ -71,6 +72,8 @@ export interface NewBooking {
   unitPriceCents: number;
   totalPriceCents: number;
   bookedAt: string;
+  /** The client's Idempotency-Key, if it sent one. */
+  requestKey?: string | null;
 }
 
 /** All SQL touching the bookings table. */
@@ -80,10 +83,10 @@ export class BookingRepository {
   create(booking: NewBooking): BookingWithEvent {
     const result = this.db
       .prepare(
-        `INSERT INTO bookings (user_id, event_id, tickets, unit_price_cents, total_price_cents, status, booked_at)
-         VALUES (@userId, @eventId, @tickets, @unitPriceCents, @totalPriceCents, 'confirmed', @bookedAt)`,
+        `INSERT INTO bookings (user_id, event_id, tickets, unit_price_cents, total_price_cents, status, booked_at, request_key)
+         VALUES (@userId, @eventId, @tickets, @unitPriceCents, @totalPriceCents, 'confirmed', @bookedAt, @requestKey)`,
       )
-      .run(booking);
+      .run({ ...booking, requestKey: booking.requestKey ?? null });
     return this.findWithEvent(Number(result.lastInsertRowid))!;
   }
 
@@ -94,6 +97,14 @@ export class BookingRepository {
 
   findWithEvent(id: number): BookingWithEvent | undefined {
     const row = this.db.prepare(`${SELECT_WITH_EVENT} WHERE b.id = ?`).get(id) as
+      | BookingWithEventRow
+      | undefined;
+    return row && toBookingWithEvent(row);
+  }
+
+  /** The booking this user created with this Idempotency-Key, if any. */
+  findByRequestKey(userId: number, requestKey: string): BookingWithEvent | undefined {
+    const row = this.db.prepare(`${SELECT_WITH_EVENT} WHERE b.user_id = ? AND b.request_key = ?`).get(userId, requestKey) as
       | BookingWithEventRow
       | undefined;
     return row && toBookingWithEvent(row);

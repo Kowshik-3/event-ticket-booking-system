@@ -43,7 +43,12 @@ export const api = {
 
   bookingSummary: (id: number) => apiRequest<BookingSummary>('GET', `/events/${id}/booking-summary`),
 
-  bookEvent: (id: number, tickets: number) => apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }),
+  /**
+   * `requestKey` identifies one booking attempt: sending it again (a retry after a lost
+   * answer) returns the booking already made instead of booking twice.
+   */
+  bookEvent: (id: number, tickets: number, requestKey?: string) =>
+    apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }, requestKey ? { headers: { 'Idempotency-Key': requestKey } } : {}),
 
   addSeats: (id: number, seats: number) => apiRequest<TicketEvent>('POST', `/events/${id}/add-seats`, { seats }),
 

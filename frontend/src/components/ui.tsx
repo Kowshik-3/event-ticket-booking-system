@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { errorMessage, errorReference } from '../api/client';
 import type { Category } from '../api/types';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { dateStubParts } from '../lib/format';
@@ -8,6 +9,49 @@ export function Alert({ children }: { children: ReactNode }) {
   return (
     <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
       {children}
+    </div>
+  );
+}
+
+/**
+ * A failed load or action: a friendly message, a support reference for server-side
+ * failures, and a Retry button when `onRetry` is given (only pass it for actions that are
+ * safe to repeat, such as loading a list).
+ */
+export function ErrorPanel({
+  error,
+  fallback,
+  onRetry,
+  retryLabel = 'Try again',
+}: {
+  error: unknown;
+  fallback: string;
+  onRetry?: () => unknown;
+  retryLabel?: string;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  const reference = errorReference(error);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await onRetry?.();
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+      <div className="min-w-0 flex-1">
+        <p>{errorMessage(error, fallback)}</p>
+        {reference && <p className="mt-0.5 font-mono text-[11px] text-red-700/80">Reference: {reference}</p>}
+      </div>
+      {onRetry && (
+        <button type="button" className="btn-secondary px-3 py-1.5" onClick={() => void retry()} disabled={retrying}>
+          {retrying ? 'Trying again…' : retryLabel}
+        </button>
+      )}
     </div>
   );
 }

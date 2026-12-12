@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { errorMessage } from '../api/client';
 import { api } from '../api/endpoints';
 import { CATEGORIES, type Booking, type SearchParams, type TicketEvent } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { BookingDialog } from '../components/BookingDialog';
 import { EventCard, EventCardSkeleton } from '../components/EventCard';
 import { useToast } from '../components/Toast';
-import { Alert } from '../components/ui';
+import { ErrorPanel } from '../components/ui';
 import { CATEGORY_STYLES } from '../lib/categories';
 import { firstName, localDayBoundary, pluralize } from '../lib/format';
 import { useDebouncedValue, useNow } from '../lib/hooks';
@@ -38,7 +37,9 @@ export function toSearchParams(filters: Filters): SearchParams {
 
 interface LoadState {
   events: TicketEvent[] | null;
-  error: string | null;
+  error: unknown;
+  /** The filters `events` were loaded for. */
+  query?: string;
 }
 
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -60,22 +61,31 @@ export function EventsPage() {
     // Only the newest request may update the list: answers for out-of-date filters are dropped.
     const requestId = ++latestRequest.current;
     const filtered = hasFilters(debouncedFilters);
-    const request = filtered ? api.searchEvents(toSearchParams(debouncedFilters)) : api.listEvents();
+    const params = toSearchParams(debouncedFilters);
+    const query = JSON.stringify(filtered ? params : {});
+    const request = filtered ? api.searchEvents(params) : api.listEvents();
 
     request
       .then((events) => {
-        if (requestId === latestRequest.current) setState({ events, error: null });
+        if (requestId === latestRequest.current) setState({ events, error: null, query });
       })
-      .catch((err) => {
-        if (requestId === latestRequest.current) {
-          setState({ events: [], error: errorMessage(err, 'Could not load events') });
-        }
+      .catch((error: unknown) => {
+        if (requestId !== latestRequest.current) return;
+        // A failed refresh of the same list (e.g. after booking) keeps it on screen; results
+        // for other filters would be misleading, so those are cleared.
+        setState((current) => ({ events: current.query === query ? (current.events ?? []) : [], error, query: current.query }));
       });
   }, [debouncedFilters, refreshKey]);
 
   const update = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtered = hasFilters(filters);
   const loading = state.events === null;
+
+  // Loading is always safe to repeat. Shows the skeleton again while it runs.
+  function retry() {
+    setState({ events: null, error: null });
+    setRefreshKey((key) => key + 1);
+  }
 
   function onBooked(result: Booking) {
     setBooking(null);
@@ -174,7 +184,7 @@ export function EventsPage() {
       </section>
 
       <div className="mt-6 mb-3 flex min-h-6 items-center gap-3 text-sm text-muted" aria-live="polite">
-        {!loading && !state.error && (
+        {!loading && state.error == null && (
           <span data-testid="result-count">
             {filtered
               ? `${pluralize(state.events!.length, 'event')} ${state.events!.length === 1 ? 'matches' : 'match'}`
@@ -188,7 +198,11 @@ export function EventsPage() {
         )}
       </div>
 
-      {state.error && <Alert>{state.error}</Alert>}
+      {state.error != null && (
+        <div className="mb-4">
+          <ErrorPanel error={state.error} fallback="We couldn't load events. Please try again." onRetry={retry} />
+        </div>
+      )}
 
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading events">
@@ -197,7 +211,7 @@ export function EventsPage() {
           ))}
         </div>
       ) : state.events!.length === 0 ? (
-        !state.error && (
+        state.error == null && (
           <div className="rounded-xl border-2 border-dashed border-line px-6 py-16 text-center">
             <p className="font-display text-xl">Nothing on that matches.</p>
             <p className="mt-1 text-sm text-muted">Try a different search or clear the filters.</p>

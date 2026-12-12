@@ -261,6 +261,31 @@ In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browser
 
 The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
 
+### When something goes wrong: messages, Retry and duplicate protection
+
+The web app turns every failed request into a short message meant for customers, never a raw status code, proxy error page or server detail:
+
+| What happened | What the user sees |
+| --- | --- |
+| No connection, or the API isn't running | "We couldn't reach Ticketbooth. Check your internet connection and try again." |
+| A proxy answers instead of the API (502/503/504, or the Vite dev proxy's empty 500 when the API is down), or `/api` returns a page instead of JSON | "Ticketbooth is temporarily unavailable. Please try again in a moment." |
+| No answer within 20 seconds | "Ticketbooth is taking too long to respond. Please try again in a moment." |
+| An unexpected server error (500) | "Something went wrong on our side. Please try again in a moment." plus *Reference: 6f1c2a9b*, the first part of the request id, to match the [server log](#logs-and-request-ids) |
+| The API refuses the request (4xx), e.g. sold out, too many tickets, validation | The API's own message, which is written for users ("Only 2 seats left for this event") |
+| A bug in the page itself | The page's own message ("We couldn't load events. Please try again."), never the error's text |
+
+**Retry.** The Events, My bookings and Manage events pages show a **Try again** button when loading fails, as does the booking check in the delete dialog. Loading is always safe to repeat. A failed first load shows only the message and Try again, never "No tickets yet" or "No events yet". A failed refresh, for example right after a booking, keeps the list that's already on screen. Nothing is ever retried automatically.
+
+**Actions are never repeated by accident.** When an action fails in a way where the server may still have done it (no connection, timeout, 5xx), the app says so and makes repeating it safe:
+
+- **Booking:** each booking dialog sends an `Idempotency-Key` header (a random id that stays the same while the dialog is open). If the booking went through but the answer was lost, pressing **Confirm booking** again returns that same booking (`200` with `Idempotent-Replayed: true`) instead of booking twice. The key is stored with the booking (migration 4, unique per customer), so this also holds for parallel retries and after a restart. Reusing a key for different tickets or another event gets `409` "This booking request was already completed (2 tickets for Rock Night). Check My bookings before booking again." A failed attempt (sold out, say) doesn't use the key up. Requests without the header work as before.
+- **Cancelling:** the server cancels a booking only once, so trying again is safe. The list is refreshed, and "already cancelled" just shows the booking as cancelled.
+- **Adding seats** isn't safe to repeat blindly, so the dialog warns that it couldn't confirm the result, refreshes the seat count it shows, and leaves the decision to the admin.
+- **Creating an event:** the list is refreshed. Saving again can't create a duplicate, because the event code would already be taken. Saving edits again is always safe.
+- **Deleting:** trying again is safe; if the event turns out to be gone already, the dialog closes with "… was already deleted."
+
+Login, registration and session handling are unchanged. A `401` still logs out, and the API's login messages, including the rate-limit wait time, are shown as before.
+
 ### Logs and request IDs
 
 The server writes **one JSON line per request** to stdout, ready for any log collector:
@@ -279,7 +304,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 345 tests
+npm test            # 360 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -287,7 +312,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 78 tests
+npm test            # 113 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -296,8 +321,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 16 | 345 passed | see report |
-| Frontend | 10 | 78 passed | see report |
+| Backend | 17 | 360 passed | see report |
+| Frontend | 12 | 113 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -305,7 +330,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 |---|---|
 | `health.test.ts` | Health check, including 503 when the database is closed or the schema is missing |
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
-| `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), migration 3 (revoked tokens table), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
+| `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), migration 3 (revoked tokens table), migration 4 (booking request keys), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
 | `authExposure.test.ts` | No JWT in any browser-facing response body, `POST /api/auth/token` for API clients (Bearer use, revocation, same errors, shared login limits), login CSRF (form, multipart and text bodies refused), CORS never allows credentials or other origins, CORS off in production, `CLIENT_ORIGIN` validation |
 | `sessionSecurity.test.ts` | Session cookie flags (HttpOnly, SameSite, Path, Secure, `__Host-` prefix over HTTPS and unprefixed cookies ignored there), CSRF required for every cookie-authenticated change (missing, wrong, other session's, planted cookie), Bearer clients, `/me`, logout revokes the token (also after restart, only that session, pruning), security headers and the page CSP |
@@ -315,6 +340,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
+| `bookingRetry.test.ts` | Idempotency-Key: a retry returns the same booking without taking seats, parallel retries make one booking, replay after the limit or sell-out, new keys book again, no key behaves as before, reuse for different details refused, keys per customer, failed attempts don't use the key, malformed keys, key never exposed |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
 | `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules, `TRUST_PROXY` validation and `COOKIE_SECURE`), helpers |
@@ -365,7 +391,7 @@ All bodies are JSON. Protected routes need the session cookie that login sets (t
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |
 | DELETE | `/api/events/:id` | admin | Delete an event with no bookings → 204. Any booking (confirmed or cancelled) → 409 `{ error, bookings: { total, confirmed, cancelled, confirmedTickets } }` |
 | GET | `/api/events/:id/booking-summary` | admin | Booking counts for an event: `{ total, confirmed, cancelled, confirmedTickets }` |
-| POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking. 1–10 tickets per booking (400 otherwise). 409 when it would take the customer past 10 tickets for the event, or there aren't enough seats |
+| POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking. Optional `Idempotency-Key` header (8–100 letters, digits, `-`, `_`): repeating a request that succeeded returns the same booking with 200 instead of booking again ([details](#when-something-goes-wrong-messages-retry-and-duplicate-protection)). 1–10 tickets per booking (400 otherwise). 409 when it would take the customer past 10 tickets for the event, or there aren't enough seats |
 | POST | `/api/events/:id/add-seats` | admin | `{ "seats": 50 }` → updated event |
 | GET | `/api/bookings/me` | logged in | Caller's bookings, newest first, with event summary |
 | POST | `/api/bookings/:id/cancel` | owner | Cancel → updated booking |
@@ -393,7 +419,7 @@ authenticate → check role → validate body/query (zod) → service (business 
 - **Repositories** hold all SQL, always with bound parameters. LIKE wildcards in search text are escaped.
 - **Services** hold the rules and transactions. They depend on repository classes and a `Clock` interface, not on Express.
 - **Auth middleware** accepts the session cookie (plus the CSRF header for changes) or a Bearer token, refuses revoked tokens, and re-loads the user from the database on every request, so a deleted account or a role change applies immediately. The database role, not the token's, decides permissions.
-- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks). A 401 on an authenticated request clears the session, which sends the user back to the login screen.
+- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks, booking request keys). A 401 on an authenticated request clears the session, which sends the user back to the login screen. `api/client.ts` turns every failure into a friendly `ApiError` (network, timeout, unavailable, server, client), and `ErrorPanel` shows it with an optional Try again button.
 
 ---
 
@@ -448,7 +474,8 @@ prompts/           AI chat history (see "My AI Usage")
 
 | Problem | Fix |
 |---|---|
-| Red alert "Could not reach the server" in the web app | Start the API (`cd backend && npm run dev`) and reload. Check `VITE_API_PROXY` if you changed the port. |
+| "We couldn't reach Ticketbooth" or "Ticketbooth is temporarily unavailable" in the web app | The API isn't answering. Start it (`cd backend && npm run dev`) and press **Try again**. Check `VITE_API_PROXY` if you changed the port. |
+| "Something went wrong on our side… Reference: 6f1c2a9b" | Search the server log for the reference (`requestId` starting with it) to find the error. |
 | `npm run seed` says `ADMIN_PASSWORD must be 8-128 characters` | Set it in `backend/.env`. |
 | `Configuration error: JWT_SECRET must be set` / `must be at least 32 characters` / `must not be the development fallback` | The compiled server (`npm start`) always needs a random `JWT_SECRET` of at least 32 characters, even with `NODE_ENV=development` (see [Production](#production)). For local development without a secret, use `npm run dev`. |
 | `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |

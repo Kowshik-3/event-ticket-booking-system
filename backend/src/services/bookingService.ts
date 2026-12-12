@@ -21,6 +21,12 @@ function overCustomerLimit(alreadyBooked: number) {
   });
 }
 
+export interface BookResult {
+  booking: BookingWithEvent;
+  /** True when this was a retry of an earlier request with the same Idempotency-Key. */
+  replayed: boolean;
+}
+
 const seatsLeftMessage = (seats: number) =>
   `Only ${seats} ${seats === 1 ? 'seat' : 'seats'} left for this event`;
 
@@ -42,8 +48,23 @@ export class BookingService {
    * inside the transaction, so parallel requests can't both squeeze under it. IMMEDIATE
    * takes the write lock before reading, which also keeps it true across processes.
    */
-  book(userId: number, eventId: number, tickets: number): BookingWithEvent {
-    return this.db.transaction(() => {
+  book(userId: number, eventId: number, tickets: number, requestKey?: string): BookResult {
+    return this.db.transaction((): BookResult => {
+      // A retry of a request that already succeeded (e.g. the response was lost) gets
+      // the original booking back instead of booking again. Checked first: the original
+      // booking itself may now make the limit or seat checks fail.
+      if (requestKey) {
+        const earlier = this.bookings.findByRequestKey(userId, requestKey);
+        if (earlier) {
+          if (earlier.eventId !== eventId || earlier.tickets !== tickets) {
+            throw conflict(
+              `This booking request was already completed (${plural(earlier.tickets, 'ticket')} for ${earlier.event.name}). Check My bookings before booking again.`,
+            );
+          }
+          return { booking: earlier, replayed: true };
+        }
+      }
+
       const now = this.clock.now();
       const event = this.events.findById(eventId);
       if (!event) throw notFound(`Event ${eventId} does not exist`);
@@ -63,14 +84,16 @@ export class BookingService {
         throw conflict(current === 0 ? 'This event is sold out' : seatsLeftMessage(current));
       }
 
-      return this.bookings.create({
+      const booking = this.bookings.create({
         userId,
         eventId,
         tickets,
         unitPriceCents: event.priceCents,
         totalPriceCents: event.priceCents * tickets,
         bookedAt: now.toISOString(),
+        requestKey: requestKey ?? null,
       });
+      return { booking, replayed: false };
     }).immediate();
   }
 

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { errorMessage } from '../api/client';
 import { api } from '../api/endpoints';
 import type { EventDetailsInput, EventInput, TicketEvent } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
-import { Alert, CategoryTag } from '../components/ui';
+import { CategoryTag, ErrorPanel } from '../components/ui';
 import { formatDateTime, formatPrice, hasStarted } from '../lib/format';
 import { useNow } from '../lib/hooks';
 import { AddSeatsDialog, DeleteEventDialog } from './AdminDialogs';
@@ -23,7 +22,7 @@ export function AdminPage() {
   const now = useNow();
   const [includePast, setIncludePast] = useState(false);
   const [events, setEvents] = useState<TicketEvent[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
 
   const load = useCallback(async () => {
@@ -32,10 +31,20 @@ export function AdminPage() {
       setEvents(list);
       setError(null);
     } catch (err) {
-      setEvents([]);
-      setError(errorMessage(err, 'Could not load events'));
+      // A failed reload keeps the table as it was; a failed first load shows no rows
+      // (never "No events yet", which would be wrong).
+      setError(err);
     }
   }, [includePast]);
+
+  function retry() {
+    setEvents((current) => (current && current.length ? current : null));
+    setError(null);
+    return load();
+  }
+
+  /** The dialog's event as it is in the (possibly just reloaded) list. */
+  const fresh = (event: TicketEvent) => events?.find((e) => e.id === event.id) ?? event;
 
   useEffect(() => {
     void load();
@@ -94,9 +103,9 @@ export function AdminPage() {
         </div>
       </div>
 
-      {error && (
+      {error != null && (
         <div className="mt-6">
-          <Alert>{error}</Alert>
+          <ErrorPanel error={error} fallback="We couldn't load events. Please try again." onRetry={retry} />
         </div>
       )}
 
@@ -117,7 +126,7 @@ export function AdminPage() {
             {events === null ? (
               <tr>
                 <td colSpan={5} className="px-4 py-10 text-center text-muted">
-                  Loading events…
+                  {error == null ? 'Loading events…' : "Events couldn't be loaded."}
                 </td>
               </tr>
             ) : events.length === 0 ? (
@@ -177,7 +186,7 @@ export function AdminPage() {
 
       {dialog?.kind === 'create' && (
         <Dialog title="New event" onClose={close} wide>
-          <EventForm onSubmit={create} onCancel={close} />
+          <EventForm onSubmit={create} onCancel={close} onUncertain={load} />
         </Dialog>
       )}
       {dialog?.kind === 'edit' && (
@@ -186,10 +195,24 @@ export function AdminPage() {
         </Dialog>
       )}
       {dialog?.kind === 'seats' && (
-        <AddSeatsDialog event={dialog.event} onClose={close} onSubmit={(seats) => addSeats(dialog.event, seats)} />
+        <AddSeatsDialog
+          event={fresh(dialog.event)}
+          onClose={close}
+          onSubmit={(seats) => addSeats(dialog.event, seats)}
+          onUncertain={load}
+        />
       )}
       {dialog?.kind === 'delete' && (
-        <DeleteEventDialog event={dialog.event} onClose={close} onConfirm={() => remove(dialog.event)} />
+        <DeleteEventDialog
+          event={dialog.event}
+          onClose={close}
+          onConfirm={() => remove(dialog.event)}
+          onAlreadyDeleted={() => {
+            close();
+            notify(`${dialog.event.name} was already deleted.`);
+            void load();
+          }}
+        />
       )}
     </div>
   );

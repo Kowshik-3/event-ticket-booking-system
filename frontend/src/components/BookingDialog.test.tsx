@@ -65,7 +65,7 @@ describe('BookingDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
     expect(screen.getByRole('button', { name: 'Booking…' })).toBeDisabled();
-    expect(api.bookEvent).toHaveBeenCalledWith(7, 2);
+    expect(api.bookEvent).toHaveBeenCalledWith(7, 2, expect.any(String));
 
     pending.resolve(booking);
     await vi.waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking));
@@ -81,7 +81,7 @@ describe('BookingDialog', () => {
     for (let i = 0; i < 4; i++) await user.click(more);
     await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
 
-    expect(api.bookEvent).toHaveBeenCalledWith(expect.any(Number), 5);
+    expect(api.bookEvent).toHaveBeenCalledWith(expect.any(Number), 5, expect.any(String));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
   });
 

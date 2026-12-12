@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { errorMessage } from '../api/client';
+import { ApiError, errorMessage } from '../api/client';
 import { api } from '../api/endpoints';
 import type { Booking } from '../api/types';
 import { useToast } from '../components/Toast';
-import { Alert, CategoryTag, DateStub } from '../components/ui';
+import { Alert, CategoryTag, DateStub, ErrorPanel } from '../components/ui';
 import { bookingRef, formatDate, formatPrice, hasStarted, pluralize } from '../lib/format';
 import { useNow } from '../lib/hooks';
 
@@ -16,22 +16,37 @@ export function MyBookingsPage() {
   const now = useNow();
   const { notify } = useToast();
   const [bookings, setBookings] = useState<Booking[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const latest = useRef(0);
+
+  /** Loads (or reloads) the list. Safe to repeat; only the newest answer is used. */
+  const load = useCallback(async () => {
+    const requestId = ++latest.current;
+    try {
+      const list = await api.myBookings();
+      if (requestId !== latest.current) return;
+      setBookings(list);
+      setError(null);
+    } catch (err) {
+      if (requestId !== latest.current) return;
+      // A failed reload keeps the bookings already on screen; a failed first load shows
+      // only the error (never "No tickets yet", which would be wrong).
+      setError(err);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    api
-      .myBookings()
-      .then((list) => active && setBookings(list))
-      .catch((err) => {
-        if (!active) return;
-        setBookings([]);
-        setError(errorMessage(err, 'Could not load your bookings'));
-      });
+    void load();
     return () => {
-      active = false;
+      latest.current += 1; // ignore answers that arrive after leaving the page
     };
-  }, []);
+  }, [load]);
+
+  function retry() {
+    setBookings((current) => (current && current.length ? current : null));
+    setError(null);
+    return load();
+  }
 
   function onCancelled(updated: Booking) {
     setBookings((list) => list?.map((b) => (b.id === updated.id ? updated : b)) ?? null);
@@ -48,19 +63,21 @@ export function MyBookingsPage() {
       <p className="kicker">Your tickets</p>
       <h1 className="mt-1 font-display text-3xl font-semibold sm:text-4xl">My bookings</h1>
 
-      {error && (
+      {error != null && (
         <div className="mt-6">
-          <Alert>{error}</Alert>
+          <ErrorPanel error={error} fallback="We couldn't load your bookings. Please try again." onRetry={retry} />
         </div>
       )}
 
       {bookings === null ? (
+        error == null && (
         <div className="mt-6 flex flex-col gap-3" aria-busy="true" aria-label="Loading bookings">
           {[0, 1].map((i) => (
             <div key={i} className="card h-32 animate-pulse" />
           ))}
         </div>
-      ) : bookings.length === 0 && !error ? (
+        )
+      ) : bookings.length === 0 && error == null ? (
         <div className="mt-8 rounded-xl border-2 border-dashed border-line px-6 py-16 text-center">
           <p className="font-display text-2xl">No tickets yet</p>
           <p className="mt-1 text-sm text-muted">When you book an event, your tickets show up here.</p>
@@ -70,8 +87,8 @@ export function MyBookingsPage() {
         </div>
       ) : (
         <>
-          <BookingSection title="Coming up" bookings={comingUp} now={now} onCancelled={onCancelled} empty="Nothing booked for the days ahead." />
-          <BookingSection title="Past and cancelled" bookings={pastAndCancelled} now={now} onCancelled={onCancelled} empty="Nothing here yet." />
+          <BookingSection title="Coming up" bookings={comingUp} now={now} onCancelled={onCancelled} onStale={load} empty="Nothing booked for the days ahead." />
+          <BookingSection title="Past and cancelled" bookings={pastAndCancelled} now={now} onCancelled={onCancelled} onStale={load} empty="Nothing here yet." />
         </>
       )}
     </div>
@@ -83,12 +100,14 @@ function BookingSection({
   bookings,
   now,
   onCancelled,
+  onStale,
   empty,
 }: {
   title: string;
   bookings: Booking[];
   now: Date;
   onCancelled: (booking: Booking) => void;
+  onStale?: () => unknown;
   empty: string;
 }) {
   return (
@@ -102,7 +121,7 @@ function BookingSection({
         <ul className="flex flex-col gap-3">
           {bookings.map((booking) => (
             <li key={booking.id}>
-              <BookingTicket booking={booking} now={now} onCancelled={onCancelled} />
+              <BookingTicket booking={booking} now={now} onCancelled={onCancelled} onStale={onStale} />
             </li>
           ))}
         </ul>
@@ -115,16 +134,23 @@ export function BookingTicket({
   booking,
   now,
   onCancelled,
+  onStale,
 }: {
   booking: Booking;
   now: Date;
   onCancelled: (booking: Booking) => void;
+  /** Reloads the list, e.g. when the booking changed elsewhere or a cancel's outcome is unknown. */
+  onStale?: () => unknown;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelled = booking.status === 'cancelled';
 
+  /**
+   * Trying again is safe: the server cancels a booking at most once (a repeat gets 409
+   * "already cancelled" and returns no seats twice).
+   */
   async function cancel() {
     setBusy(true);
     setError(null);
@@ -132,7 +158,18 @@ export function BookingTicket({
       onCancelled(await api.cancelBooking(booking.id));
       setConfirming(false);
     } catch (err) {
-      setError(errorMessage(err, 'Could not cancel this booking'));
+      if (err instanceof ApiError && err.status === 409) {
+        // Already cancelled (an earlier attempt went through, or another tab) or the event
+        // started: show the booking as it really is now.
+        setError(err.message);
+        setConfirming(false);
+        void onStale?.();
+      } else if (err instanceof ApiError && err.outcomeUnknown) {
+        setError(`${err.message} We've refreshed your bookings: if this one still shows as confirmed, it wasn't cancelled, and trying again is safe.`);
+        void onStale?.();
+      } else {
+        setError(errorMessage(err, "We couldn't cancel this booking. Please try again."));
+      }
     } finally {
       setBusy(false);
     }

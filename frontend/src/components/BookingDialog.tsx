@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { errorMessage } from '../api/client';
+import { ApiError, errorMessage } from '../api/client';
+import { newRequestKey } from '../lib/requestKey';
 import { api } from '../api/endpoints';
 import type { Booking, TicketEvent } from '../api/types';
 import { formatDateTime, formatPrice } from '../lib/format';
@@ -28,6 +29,9 @@ export function BookingDialog({
   const [value, setValue] = useState('1');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One key for as long as this dialog is open: pressing Confirm again after a failure that
+  // may have gone through returns that booking instead of making a second one.
+  const [requestKey] = useState(newRequestKey);
 
   const parsed = Number(value);
   const valid = value !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= max;
@@ -44,10 +48,14 @@ export function BookingDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const booking = await api.bookEvent(event.id, tickets);
+      const booking = await api.bookEvent(event.id, tickets, requestKey);
       onBooked(booking);
     } catch (err) {
-      setError(errorMessage(err, 'Could not complete the booking'));
+      setError(
+        err instanceof ApiError && err.outcomeUnknown
+          ? `${err.message} We couldn't confirm your booking. Pressing "Confirm booking" again is safe: you won't be booked twice.`
+          : errorMessage(err, "We couldn't complete the booking. Please try again."),
+      );
       setSubmitting(false);
     }
   }

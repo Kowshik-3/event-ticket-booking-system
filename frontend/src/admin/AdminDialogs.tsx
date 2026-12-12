@@ -4,17 +4,20 @@ import { api } from '../api/endpoints';
 import type { BookingSummary, TicketEvent } from '../api/types';
 import { pluralize } from '../lib/format';
 import { Dialog } from '../components/Dialog';
-import { Alert, Field } from '../components/ui';
+import { Alert, ErrorPanel, Field } from '../components/ui';
 
 /** "+ Seats": adds seats to an event (default 50). */
 export function AddSeatsDialog({
   event,
   onClose,
   onSubmit,
+  onUncertain,
 }: {
   event: TicketEvent;
   onClose: () => void;
   onSubmit: (seats: number) => Promise<void>;
+  /** Reloads the events, when we can't tell whether the seats were added. */
+  onUncertain?: () => unknown;
 }) {
   const [value, setValue] = useState('50');
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +35,15 @@ export function AddSeatsDialog({
     try {
       await onSubmit(seats);
     } catch (err) {
-      setError(errorMessage(err, 'Could not add seats'));
+      if (err instanceof ApiError && err.outcomeUnknown) {
+        // Adding seats isn't safe to repeat blindly: the first request may have worked.
+        setError(
+          `${err.message} We couldn't confirm whether the seats were added. The seat count above has been refreshed: check it before adding seats again.`,
+        );
+        void onUncertain?.();
+      } else {
+        setError(errorMessage(err, "We couldn't add the seats. Please try again."));
+      }
       setSubmitting(false);
     }
   }
@@ -87,13 +98,17 @@ export function DeleteEventDialog({
   event,
   onClose,
   onConfirm,
+  onAlreadyDeleted,
 }: {
   event: TicketEvent;
   onClose: () => void;
   onConfirm: () => Promise<void>;
+  /** The event is gone already (an earlier attempt worked, or another admin deleted it). */
+  onAlreadyDeleted?: () => void;
 }) {
   const [summary, setSummary] = useState<BookingSummary | null>(null);
-  const [checkError, setCheckError] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -102,11 +117,16 @@ export function DeleteEventDialog({
     api
       .bookingSummary(event.id)
       .then((result) => active && setSummary(result))
-      .catch((err) => active && setCheckError(errorMessage(err, 'Could not check this event’s bookings')));
+      .catch((err: unknown) => active && setCheckError(err));
     return () => {
       active = false;
     };
-  }, [event.id]);
+  }, [event.id, checkAttempt]);
+
+  function retryCheck() {
+    setCheckError(null);
+    setCheckAttempt((n) => n + 1);
+  }
 
   async function confirm() {
     setSubmitting(true);
@@ -114,7 +134,15 @@ export function DeleteEventDialog({
     try {
       await onConfirm();
     } catch (err) {
-      setError(errorMessage(err, 'Could not delete the event'));
+      if (err instanceof ApiError && err.status === 404 && onAlreadyDeleted) {
+        onAlreadyDeleted();
+        return;
+      }
+      setError(
+        err instanceof ApiError && err.outcomeUnknown
+          ? `${err.message} Trying again is safe: an event is only ever deleted once.`
+          : errorMessage(err, "We couldn't delete the event. Please try again."),
+      );
       setSubmitting(false);
       // Someone booked in the meantime: refresh the counts so the dialog explains it.
       if (err instanceof ApiError && err.status === 409) {
@@ -124,7 +152,7 @@ export function DeleteEventDialog({
   }
 
   const blocked = summary !== null && summary.total > 0;
-  const checking = summary === null && checkError === null;
+  const checking = summary === null && checkError == null;
   const eventLabel = (
     <>
       <span className="font-semibold">{event.name}</span> (<span className="font-mono">{event.code}</span>)
@@ -166,8 +194,11 @@ export function DeleteEventDialog({
           <p className="text-sm text-muted" role="status">
             Checking for bookings…
           </p>
-        ) : checkError ? (
-          <Alert>{checkError}. You can still try: events with bookings can't be deleted.</Alert>
+        ) : checkError != null ? (
+          <>
+            <ErrorPanel error={checkError} fallback="We couldn't check this event's bookings." onRetry={retryCheck} retryLabel="Check again" />
+            <p className="text-sm text-muted">You can still delete it: events with bookings are never deleted, so nothing is lost.</p>
+          </>
         ) : (
           <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             It has no bookings. This can't be undone.

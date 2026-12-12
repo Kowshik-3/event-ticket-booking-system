@@ -57,10 +57,13 @@ export function EventForm({
   event,
   onSubmit,
   onCancel,
+  onUncertain,
 }: {
   event?: TicketEvent;
   onSubmit: (body: EventInput | EventDetailsInput) => Promise<void>;
   onCancel: () => void;
+  /** Reloads the events, when we can't tell whether a new event was saved. */
+  onUncertain?: () => unknown;
 }) {
   const isCreate = !event;
   const [values, setValues] = useState<FormValues>(() => valuesFrom(event));
@@ -117,8 +120,16 @@ export function EventForm({
         const known = Object.keys(fieldErrors).filter((field) => field in values);
         setErrors(Object.fromEntries(known.map((field) => [field, fieldErrors[field]])) as Errors);
         if (known.length < Object.keys(fieldErrors).length || known.length === 0) setFormError(err.message);
+      } else if (err instanceof ApiError && err.outcomeUnknown) {
+        // Saving changes is safe to repeat; creating is protected by the unique event code.
+        setFormError(
+          isCreate
+            ? `${err.message} We couldn't confirm the event was created. The list has been refreshed: check it before saving again (saving twice can't create a duplicate: the code would already be taken).`
+            : `${err.message} Saving again is safe.`,
+        );
+        void onUncertain?.();
       } else {
-        setFormError(errorMessage(err, 'Could not save the event'));
+        setFormError(errorMessage(err, "We couldn't save the event. Please try again."));
       }
       setSubmitting(false);
     }

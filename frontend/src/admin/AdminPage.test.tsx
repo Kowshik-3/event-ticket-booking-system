@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../api/client';
+import { ApiError, NETWORK_ERROR_MESSAGE } from '../api/client';
 import { api } from '../api/endpoints';
 import { admin, daysFromNow, makeEvent, renderWithProviders } from '../test/utils';
 import { AdminPage } from './AdminPage';
@@ -138,11 +138,12 @@ describe('AdminPage', () => {
     });
 
     it('still lets the admin try when the booking check fails (the API enforces the rule)', async () => {
-      vi.mocked(api.bookingSummary).mockRejectedValue(new ApiError(0, 'Could not reach the server.'));
+      vi.mocked(api.bookingSummary).mockRejectedValue(new ApiError(0, NETWORK_ERROR_MESSAGE));
       vi.mocked(api.deleteEvent).mockResolvedValue(undefined);
       const { user, dialog } = await openDelete();
 
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent("Could not reach the server.. You can still try: events with bookings can't be deleted.");
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(NETWORK_ERROR_MESSAGE);
+      expect(within(dialog).getByText(/You can still delete it: events with bookings are never deleted/)).toBeInTheDocument();
       await user.click(within(dialog).getByRole('button', { name: 'Delete event' }));
       expect(api.deleteEvent).toHaveBeenCalledWith(1);
     });

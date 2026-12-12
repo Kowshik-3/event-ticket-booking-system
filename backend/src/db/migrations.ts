@@ -58,6 +58,19 @@ export const MIGRATIONS: readonly Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens (expires_at);
       `),
   },
+  {
+    version: 4,
+    name: 'booking request keys: a retried booking request returns the first booking',
+    // The client sends one Idempotency-Key per booking attempt. Unique per user, so the
+    // same key can never create a second booking, even from parallel retries. Existing
+    // bookings keep NULL (partial index: NULLs don't count).
+    up: (db) =>
+      db.exec(`
+        ALTER TABLE bookings ADD COLUMN request_key TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_user_request_key
+          ON bookings (user_id, request_key) WHERE request_key IS NOT NULL;
+      `),
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;

@@ -3,8 +3,13 @@ import type { BookingService } from '../services/bookingService';
 import type { EventService } from '../services/eventService';
 import { currentUser, requireAdmin } from '../http/auth';
 import { presentBooking, presentEvent } from '../http/presenters';
+import { badRequest } from '../http/errors';
 import { parseId, parseWith } from '../http/validation';
 import { addSeatsSchema, bookSchema, createEventSchema, searchQuerySchema, updateEventSchema } from './schemas';
+
+/** Optional Idempotency-Key header: letters, digits, "-" and "_", 8 to 100 characters (a UUID fits). */
+export const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 
 /** `/api/events` — mounted behind `requireAuth`. */
 export function eventRoutes(events: EventService, bookings: BookingService): Router {
@@ -47,8 +52,16 @@ export function eventRoutes(events: EventService, bookings: BookingService): Rou
   router.post('/:id/book', (req, res) => {
     const eventId = parseId(req.params.id);
     const { tickets } = parseWith(bookSchema, req.body ?? {});
-    const booking = bookings.book(currentUser(req).id, eventId, tickets);
-    res.status(201).json(presentBooking(booking));
+    const key = req.get(IDEMPOTENCY_KEY_HEADER);
+    if (key !== undefined && !IDEMPOTENCY_KEY.test(key)) {
+      throw badRequest('Idempotency-Key must be 8-100 letters, digits, "-" or "_"', [
+        { field: 'Idempotency-Key', message: 'must be 8-100 letters, digits, "-" or "_"' },
+      ]);
+    }
+    const { booking, replayed } = bookings.book(currentUser(req).id, eventId, tickets, key);
+    // 201 for a new booking; 200 and Idempotent-Replayed when a retry returns the earlier one.
+    if (replayed) res.setHeader('Idempotent-Replayed', 'true');
+    res.status(replayed ? 200 : 201).json(presentBooking(booking));
   });
 
   router.post('/:id/add-seats', requireAdmin, (req, res) => {
