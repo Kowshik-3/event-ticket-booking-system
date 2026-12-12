@@ -1,15 +1,19 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NETWORK_ERROR_MESSAGE, SERVER_ERROR_MESSAGE } from '../api/client';
 import { api } from '../api/endpoints';
 import type { TicketEvent, User } from '../api/types';
 import { pendingBookings } from '../lib/pendingBookings';
-import { customer, makeBooking, makeEvent, renderWithProviders } from '../test/utils';
+import { customer, makeBooking, makeEvent, renderWithProviders, serveLatestEvents } from '../test/utils';
 import { EventsPage } from '../pages/EventsPage';
 import { BookingDialog } from './BookingDialog';
 
-vi.mock('../api/endpoints', () => ({ api: { bookEvent: vi.fn(), listEvents: vi.fn(), searchEvents: vi.fn() } }));
+vi.mock('../api/endpoints', () => ({
+  api: { bookEvent: vi.fn(), listEvents: vi.fn(), searchEvents: vi.fn(), getEvent: vi.fn(), myBookings: vi.fn() },
+}));
+
+beforeEach(() => serveLatestEvents(api));
 
 /**
  * Regression (TB-05 follow-up): the server made the booking but the answer was lost, and the
@@ -28,7 +32,7 @@ async function attempt(event: TicketEvent, user: User = customer) {
   const onBooked = vi.fn();
   const view = renderWithProviders(<BookingDialog event={event} onClose={() => {}} onBooked={onBooked} />, { user });
   const ui = userEvent.setup();
-  await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+  await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
   // Settled: booked, or an error is shown.
   await waitFor(() => expect(onBooked.mock.calls.length > 0 || screen.queryByRole('alert') !== null).toBe(true));
   view.unmount(); // closed, by the customer or because it succeeded
@@ -110,14 +114,14 @@ describe('reopening the booking dialog after a lost answer', () => {
 
     await ui.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
     await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     await screen.findByRole('alert');
     await ui.click(screen.getByRole('button', { name: 'Not now' })); // 4: closes the dialog
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     await ui.click(screen.getByRole('button', { name: 'Book Monsoon Jazz Evening' })); // 5: same event again
     await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     expect(await screen.findByText(/Your earlier booking of 2 tickets for Monsoon Jazz Evening had already gone through, so no new booking was made./)).toBeInTheDocument();
     const [first, second] = vi.mocked(api.bookEvent).mock.calls;
@@ -133,10 +137,10 @@ describe('reopening the booking dialog after a lost answer', () => {
 
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
     await ui.click(screen.getByRole('button', { name: 'One more ticket' }));
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     expect(await screen.findByRole('alert')).toHaveTextContent(mismatch);
 
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' })); // deliberate: books 2 more
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' }))); // deliberate: books 2 more
     await waitFor(() => expect(api.bookEvent).toHaveBeenCalledTimes(3));
     const keys = sentKeys();
     expect(keys[1]).toBe(keys[0]); // the reopened dialog re-sent the pending key
@@ -152,14 +156,14 @@ describe('reopening the booking dialog after a lost answer', () => {
 
     const onBooked = vi.fn();
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={onBooked} />, { user: customer });
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your earlier booking of 1 ticket for this event was cancelled, so nothing new was booked. Press "Confirm booking" to book again.',
     );
     expect(onBooked).not.toHaveBeenCalled();
     expect(api.bookEvent).toHaveBeenCalledTimes(2);
 
-    await ui.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await ui.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
     const keys = sentKeys();
     expect(keys[1]).toBe(keys[0]);

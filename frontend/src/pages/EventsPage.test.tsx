@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { api } from '../api/endpoints';
 import type { TicketEvent } from '../api/types';
-import { customer, deferred, makeBooking, makeEvent, renderWithProviders } from '../test/utils';
+import { customer, deferred, makeBooking, makeEvent, renderWithProviders, serveLatestEvents } from '../test/utils';
 import { EventsPage, toSearchParams, EMPTY_FILTERS } from './EventsPage';
 
 vi.mock('../api/endpoints', () => ({
-  api: { listEvents: vi.fn(), searchEvents: vi.fn(), bookEvent: vi.fn() },
+  api: { listEvents: vi.fn(), searchEvents: vi.fn(), bookEvent: vi.fn(), getEvent: vi.fn(), myBookings: vi.fn() },
 }));
 
 const jazz = makeEvent({ id: 1, name: 'Monsoon Jazz Evening' });
@@ -17,6 +17,7 @@ const tughlaq = makeEvent({ id: 3, name: 'Tughlaq', seatsAvailable: 0, category:
 
 describe('EventsPage', () => {
   beforeEach(() => {
+    serveLatestEvents(api);
     vi.mocked(api.listEvents).mockResolvedValue([jazz, derby, tughlaq]);
   });
 
@@ -108,7 +109,7 @@ describe('EventsPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Book Kolkata Derby' }));
     await user.click(screen.getByRole('button', { name: 'One more ticket' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     expect(
       await screen.findByText('Booked 2 tickets for Kolkata Derby. See them under My bookings.'),

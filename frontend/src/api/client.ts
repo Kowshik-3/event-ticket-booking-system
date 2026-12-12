@@ -40,13 +40,17 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly details: FieldError[] = [],
-    options: { kind?: ApiErrorKind; requestId?: string } = {},
+    options: { kind?: ApiErrorKind; requestId?: string; customerLimit?: CustomerLimit } = {},
   ) {
     super(message);
     this.name = 'ApiError';
     this.kind = options.kind ?? kindForStatus(status);
     this.requestId = options.requestId;
+    this.customerLimit = options.customerLimit;
   }
+
+  /** On a 409 for the per-customer ticket limit: the customer's current numbers for the event. */
+  readonly customerLimit: CustomerLimit | undefined;
 
   /** The server's id for this request (X-Request-Id), so support can find it in the logs. */
   readonly requestId: string | undefined;
@@ -88,6 +92,21 @@ interface ApiErrorBody {
   error?: unknown;
   details?: unknown;
   requestId?: unknown;
+  limit?: unknown;
+}
+
+/** The per-customer limit numbers a booking 409 carries (`limit` in the API's body). */
+export interface CustomerLimit {
+  perCustomerPerEvent: number;
+  alreadyBooked: number;
+  remaining: number;
+}
+
+function parseCustomerLimit(value: unknown): CustomerLimit | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { perCustomerPerEvent, alreadyBooked, remaining } = value as Record<string, unknown>;
+  const ok = [perCustomerPerEvent, alreadyBooked, remaining].every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0);
+  return ok ? { perCustomerPerEvent, alreadyBooked, remaining } as CustomerLimit : undefined;
 }
 
 /**
@@ -193,7 +212,7 @@ function toApiError(status: number, body: ApiErrorBody | null, requestId: string
         (d): d is FieldError => typeof d === 'object' && d !== null && typeof (d as FieldError).field === 'string' && typeof (d as FieldError).message === 'string',
       )
     : [];
-  return new ApiError(status, message, details, { kind, requestId: id });
+  return new ApiError(status, message, details, { kind, requestId: id, customerLimit: parseCustomerLimit(body.limit) });
 }
 
 /**

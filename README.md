@@ -261,6 +261,21 @@ In production (`COOKIE_SECURE` on) the names carry the `__Host-` prefix. Browser
 
 The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
 
+### Seat availability in the booking dialog
+
+The events list can be out of date by the time a customer books, because others book too. The booking dialog therefore works from the server's latest numbers:
+
+- **When it opens**, it fetches the event (`GET /api/events/:id`: seats and price) and the customer's own bookings, and shows "Checking the latest availability…". **Confirm booking** waits for this check, which usually takes a moment. The card behind the dialog is updated with the fresh numbers.
+- **Quantity:** always from 1 up to the smallest of the seats left, 10 per booking, and what the customer may still add for the event (10 minus the tickets they already hold, e.g. "5 left in total. You have 3 tickets for this event, so you can add up to 7 more"). A typed value outside that range can't be submitted.
+- **Can't be booked:** sold out, already started, deleted, or the customer already holds 10 tickets. The dialog says why and shows no quantity and no Confirm button, only **Back to events**.
+- **Price:** the total uses the latest price. If it changed since the list was loaded, the dialog says so.
+- **On a 409** (someone else got the seats first, or the customer's limit was reached in another tab), the dialog shows the server's reason, fetches the numbers again, and lowers the selection if needed: "Only 1 seat left for this event. We've changed your selection to 1. Check it and confirm again." When the last seat is gone it shows "This event is sold out" and booking is no longer possible. The per-customer 409 carries its numbers (`limit`), which the dialog uses even if My bookings can't be fetched.
+- **If the check fails**, the dialog says the numbers may be out of date and offers **Check again**. Booking still works: the server enforces every rule and will say if the seats have gone.
+- **When it closes**, the events list is reloaded.
+- **Confirm** sends one request at a time: double clicks and Enter while booking are ignored. TB-05's Idempotency-Key protection is unchanged, and a 409 clears the key, so the next attempt is a new request.
+
+The server is what keeps this safe under real concurrency: every booking takes its seats with a guarded `UPDATE` inside one transaction, so seats are never oversold. `bookingRetryConcurrency.test.ts` races 6 customers in separate processes for the last seat: one gets it, the others are told it's sold out.
+
 ### When something goes wrong: messages, Retry and duplicate protection
 
 The web app turns every failed request into a short message meant for customers, never a raw status code, proxy error page or server detail:
@@ -304,7 +319,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 367 tests
+npm test            # 369 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -312,7 +327,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 125 tests
+npm test            # 142 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -321,8 +336,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 18 | 367 passed | see report |
-| Frontend | 13 | 125 passed | see report |
+| Backend | 18 | 369 passed | see report |
+| Frontend | 14 | 142 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -341,7 +356,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookingRetry.test.ts` | Idempotency-Key: a retry returns the same booking without taking seats, parallel retries make one booking, replay after the limit or sell-out, new keys book again, no key behaves as before, reuse for different details refused, keys per customer, failed attempts don't use the key, malformed keys, key never exposed, lost response then reopened dialog, extra bookings up to the limit, same key with different details in parallel, cancelling a replayed booking |
-| `bookingRetryConcurrency.test.ts` | Same-key bookings from 6 separate processes (own database connections) racing at once make exactly one booking and all get it back; with mixed ticket counts, still one booking and the rest replay or get 409; a second insert rejected by the unique index is answered as a replay |
+| `bookingRetryConcurrency.test.ts` | Same-key bookings from 6 separate processes (own database connections) racing at once make exactly one booking and all get it back; with mixed ticket counts, still one booking and the rest replay or get 409; a second insert rejected by the unique index is answered as a replay; 6 customers racing for the last seat (one gets it, the rest "sold out"), and requests for more than is left never oversell |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
 | `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules, `TRUST_PROXY` validation and `COOKIE_SECURE`), helpers |

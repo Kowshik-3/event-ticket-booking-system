@@ -2,7 +2,7 @@
  * Child process for bookingRetry.test.ts: opens its OWN connection to the database file and
  * books with a given Idempotency-Key the moment the parent creates the "go" file, so several
  * processes really race each other (one process can't: better-sqlite3 calls are synchronous).
- * Usage: node --import tsx concurrentBookWorker.ts <dbFile> <goFile> <userId> <eventId> <tickets> <key>
+ * Usage: node --import tsx concurrentBookWorker.ts <dbFile> <goFile> <userId> <eventId> <tickets> <key or "-" for none>
  */
 import { existsSync } from 'node:fs';
 import { openDatabase } from '../../src/db/connection';
@@ -20,7 +20,7 @@ while (!existsSync(goFile)) {
   // spin: start as close to the other processes as possible
 }
 try {
-  const { booking, replayed } = service.book(Number(userId), Number(eventId), Number(tickets), key);
+  const { booking, replayed } = service.book(Number(userId), Number(eventId), Number(tickets), key === '-' ? undefined : key);
   process.stdout.write(JSON.stringify({ ok: true, id: booking.id, replayed }) + '\n');
 } catch (error) {
   process.stdout.write(JSON.stringify({ ok: false, error: String((error as Error).message) }) + '\n');

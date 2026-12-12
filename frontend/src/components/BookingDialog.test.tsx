@@ -1,13 +1,15 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { api } from '../api/endpoints';
 import type { Booking } from '../api/types';
-import { deferred, makeBooking, makeEvent } from '../test/utils';
+import { deferred, makeBooking, makeEvent, serveLatestEvents } from '../test/utils';
 import { BookingDialog } from './BookingDialog';
 
-vi.mock('../api/endpoints', () => ({ api: { bookEvent: vi.fn() } }));
+vi.mock('../api/endpoints', () => ({ api: { bookEvent: vi.fn(), getEvent: vi.fn(), myBookings: vi.fn() } }));
+
+beforeEach(() => serveLatestEvents(api));
 
 const derby = makeEvent({ id: 7, name: 'Kolkata Derby', price: 350, seatsAvailable: 2, category: 'sports' });
 
@@ -48,7 +50,7 @@ describe('BookingDialog', () => {
     await user.type(input, '5');
 
     expect(screen.getByText('Choose between 1 and 2')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm booking' })).toBeDisabled();
+    expect((await screen.findByRole('button', { name: 'Confirm booking' }))).toBeDisabled();
   });
 
   it('shows the price breakdown and books the chosen number', async () => {
@@ -63,7 +65,7 @@ describe('BookingDialog', () => {
     expect(screen.getByText('2 × ₹350')).toBeInTheDocument();
     expect(screen.getByTestId('booking-total')).toHaveTextContent('₹700');
 
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     expect(screen.getByRole('button', { name: 'Booking…' })).toBeDisabled();
     expect(api.bookEvent).toHaveBeenCalledWith(7, 2, expect.any(String));
 
@@ -79,7 +81,7 @@ describe('BookingDialog', () => {
 
     const more = screen.getByRole('button', { name: 'One more ticket' });
     for (let i = 0; i < 4; i++) await user.click(more);
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     expect(api.bookEvent).toHaveBeenCalledWith(expect.any(Number), 5, expect.any(String));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
@@ -90,10 +92,10 @@ describe('BookingDialog', () => {
     vi.mocked(api.bookEvent).mockRejectedValue(new ApiError(409, 'Only 1 seat left for this event'));
     render(<BookingDialog event={derby} onClose={vi.fn()} onBooked={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Only 1 seat left for this event');
-    expect(screen.getByRole('button', { name: 'Confirm booking' })).toBeEnabled();
+    expect((await screen.findByRole('button', { name: 'Confirm booking' }))).toBeEnabled();
   });
 
   it('closes with "Not now", Escape or a click on the backdrop', async () => {

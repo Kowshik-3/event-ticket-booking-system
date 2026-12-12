@@ -87,6 +87,19 @@ export function EventsPage() {
     setRefreshKey((key) => key + 1);
   }
 
+  /** The dialog fetched fresher data for an event: show it on its card straight away. */
+  function onEventChange(updated: TicketEvent) {
+    setState((current) =>
+      current.events ? { ...current, events: current.events.map((e) => (e.id === updated.id ? updated : e)) } : current,
+    );
+  }
+
+  /** Closing without booking: reload the list, since others may have booked meanwhile. */
+  function onDialogClose() {
+    setBooking(null);
+    setRefreshKey((key) => key + 1);
+  }
+
   function onBooked(result: Booking, replayed: boolean) {
     setBooking(null);
     notify(
@@ -229,7 +242,7 @@ export function EventsPage() {
         </div>
       )}
 
-      {booking && <BookingDialog event={booking} onClose={() => setBooking(null)} onBooked={onBooked} />}
+      {booking && <BookingDialog event={booking} onClose={onDialogClose} onBooked={onBooked} onEventChange={onEventChange} />}
     </div>
   );
 }

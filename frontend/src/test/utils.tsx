@@ -1,5 +1,7 @@
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import type { Mock } from 'vitest';
+import { ApiError } from '../api/client';
 import { MemoryRouter } from 'react-router';
 import type { Booking, TicketEvent, User } from '../api/types';
 import { AuthProvider } from '../auth/AuthContext';
@@ -14,9 +16,12 @@ export const daysFromNow = (days: number) => new Date(Date.now() + days * DAY).t
 
 let nextId = 100;
 
+/** Every event made with makeEvent, by id (the latest wins): what the server "has". */
+const serverEvents = new Map<number, TicketEvent>();
+
 export function makeEvent(overrides: Partial<TicketEvent> = {}): TicketEvent {
   const id = overrides.id ?? nextId++;
-  return {
+  const event: TicketEvent = {
     id,
     code: `EVT-${id}`,
     name: 'Monsoon Jazz Evening',
@@ -30,6 +35,22 @@ export function makeEvent(overrides: Partial<TicketEvent> = {}): TicketEvent {
     updatedAt: daysFromNow(-10),
     ...overrides,
   };
+  serverEvents.set(id, event);
+  return event;
+}
+
+/**
+ * Default answers for the booking dialog's refresh: api.getEvent returns the event as
+ * made with makeEvent (404 for unknown ids) and api.myBookings an empty list. Tests
+ * override either with mockResolvedValue… to simulate changes on the server.
+ */
+export function serveLatestEvents(api: { getEvent?: unknown; myBookings?: unknown }) {
+  (api.getEvent as Mock | undefined)?.mockImplementation(async (id: number) => {
+    const event = serverEvents.get(id);
+    if (!event) throw new ApiError(404, `Event ${id} does not exist`);
+    return event;
+  });
+  (api.myBookings as Mock | undefined)?.mockResolvedValue([]);
 }
 
 export function makeBooking(

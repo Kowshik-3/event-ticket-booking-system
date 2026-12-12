@@ -138,6 +138,17 @@ describe('API client failures (TB-05)', () => {
     expect(init.body).toBe(JSON.stringify({ tickets: 2 }));
   });
 
+  it('a 409 for the per-customer limit carries its numbers; malformed numbers are ignored', async () => {
+    const body = { error: 'You already have 8 tickets for this event.', limit: { perCustomerPerEvent: 10, alreadyBooked: 8, remaining: 2 } };
+    stubFetch(() => Promise.resolve(json(409, body)));
+    const err = await api.bookEvent(7, 4).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).customerLimit).toEqual({ perCustomerPerEvent: 10, alreadyBooked: 8, remaining: 2 });
+
+    stubFetch(() => Promise.resolve(json(409, { error: 'Sold out', limit: { perCustomerPerEvent: '10', alreadyBooked: -1, remaining: 2 } })));
+    expect(((await api.bookEvent(7, 4).catch((e: unknown) => e)) as ApiError).customerLimit).toBeUndefined();
+  });
+
   it('bookEvent reports whether the server replayed an earlier booking (Idempotent-Replayed)', async () => {
     stubFetch(() => Promise.resolve(json(201, { id: 9 })));
     expect(await api.bookEvent(7, 2, 'first-attempt-key')).toEqual({ booking: { id: 9 }, replayed: false });

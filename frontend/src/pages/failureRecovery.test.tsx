@@ -5,7 +5,7 @@ import { AdminPage } from '../admin/AdminPage';
 import { ApiError, NETWORK_ERROR_MESSAGE, SERVER_ERROR_MESSAGE, TIMEOUT_MESSAGE, UNAVAILABLE_MESSAGE } from '../api/client';
 import { api } from '../api/endpoints';
 import { BookingDialog } from '../components/BookingDialog';
-import { admin, customer, makeBooking, makeEvent, renderWithProviders } from '../test/utils';
+import { admin, customer, makeBooking, makeEvent, renderWithProviders, serveLatestEvents } from '../test/utils';
 import { EventsPage } from './EventsPage';
 import { MyBookingsPage } from './MyBookingsPage';
 
@@ -15,6 +15,7 @@ vi.mock('../api/endpoints', () => ({
     searchEvents: vi.fn(),
     bookEvent: vi.fn(),
     myBookings: vi.fn(),
+    getEvent: vi.fn(),
     cancelBooking: vi.fn(),
     createEvent: vi.fn(),
     updateEvent: vi.fn(),
@@ -23,6 +24,8 @@ vi.mock('../api/endpoints', () => ({
     addSeats: vi.fn(),
   },
 }));
+
+beforeEach(() => serveLatestEvents(api));
 
 /** TB-05: failures read well, offer Retry where repeating is safe, and never repeat actions by themselves. */
 
@@ -72,7 +75,7 @@ describe('Events page', () => {
     renderWithProviders(<EventsPage />, { user: customer });
 
     await user.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(NETWORK_ERROR_MESSAGE);
@@ -89,7 +92,7 @@ describe('Events page', () => {
     renderWithProviders(<EventsPage />, { user: customer });
 
     await user.click(await screen.findByRole('button', { name: 'Book Monsoon Jazz Evening' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     expect(
       await screen.findByText(/Your earlier booking of 2 tickets for Monsoon Jazz Evening had already gone through, so no new booking was made./),
     ).toBeInTheDocument();
@@ -124,7 +127,7 @@ describe('Booking dialog', () => {
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={onBooked} />, { user: customer });
 
     await user.click(screen.getByRole('button', { name: 'One more ticket' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(NETWORK_ERROR_MESSAGE);
@@ -132,7 +135,7 @@ describe('Booking dialog', () => {
     expect(onBooked).not.toHaveBeenCalled();
     expect(api.bookEvent).toHaveBeenCalledTimes(1); // nothing is retried automatically
 
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     await waitFor(() => expect(onBooked).toHaveBeenCalledWith(booking, false));
     const [first, second] = vi.mocked(api.bookEvent).mock.calls;
     expect(first).toEqual([jazz.id, 2, expect.any(String)]);
@@ -143,10 +146,10 @@ describe('Booking dialog', () => {
     const user = userEvent.setup();
     vi.mocked(api.bookEvent).mockResolvedValue({ booking: makeBooking(), replayed: false });
     const first = renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     first.unmount();
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
 
     const keys = vi.mocked(api.bookEvent).mock.calls.map((call) => call[2]);
     expect(keys).toHaveLength(2);
@@ -157,7 +160,7 @@ describe('Booking dialog', () => {
     const user = userEvent.setup();
     vi.mocked(api.bookEvent).mockRejectedValue(new ApiError(0, TIMEOUT_MESSAGE, [], { kind: 'timeout' }));
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     expect(await screen.findByRole('alert')).toHaveTextContent(`${TIMEOUT_MESSAGE} We couldn't confirm your booking.`);
   });
 
@@ -165,7 +168,7 @@ describe('Booking dialog', () => {
     const user = userEvent.setup();
     vi.mocked(api.bookEvent).mockRejectedValue(new ApiError(409, 'This event is sold out'));
     renderWithProviders(<BookingDialog event={jazz} onClose={() => {}} onBooked={() => {}} />, { user: customer });
-    await user.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    await user.click((await screen.findByRole('button', { name: 'Confirm booking' })));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/^This event is sold out$/);
   });
