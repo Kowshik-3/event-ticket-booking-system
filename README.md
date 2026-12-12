@@ -31,7 +31,7 @@ Primary journey: **log in → find an event → choose tickets → booking confi
 ## Features
 
 **Customers**
-- Register and log in. Tokens expire after 8 hours, and an expired session logs you out automatically.
+- Register and log in. Sessions expire after 8 hours, and an expired session logs you out automatically. **Log out** ends the session on the server too, so the old login can't be reused. The login is kept in an HttpOnly cookie that page scripts can't read ([details](#sessions-csrf-and-security-headers)).
 - The events dashboard lists upcoming events, soonest first. Each card shows the live seat count and warns "Only 2 seats left" when 10 or fewer remain.
 - Search by text (name, venue or code), plus category chips, a date range and a price range. Typing is debounced and stale responses are ignored.
 - The booking dialog has a ticket stepper (1 to the smaller of seats left and 10), shows the price breakdown, and confirms with a toast.
@@ -160,7 +160,7 @@ The API only believes the `X-Forwarded-For` header when the connection really co
 
 ### Production checklist
 
-- Serve over **HTTPS** (via a proxy or load balancer). Tokens travel in the `Authorization` header.
+- Serve over **HTTPS** (via a proxy or load balancer). The login cookie is marked `Secure` in production, so browsers only send it over HTTPS (and `localhost`), and the API sends HSTS. Plain-HTTP-only testing needs `COOKIE_SECURE=false`.
 - Keep `backend/.env` and the `data/` folder out of version control and readable only by the service account.
 - Schedule `npm run backup:prod` (see [Database: migrations, backups and restore](#database-migrations-backups-and-restore)) and keep copies off the server. Don't copy the `.db` file by hand while the API is running: it misses data still in the `-wal` file. Run **one** API process: SQLite lives in a single file.
 - Changing `JWT_SECRET` logs everyone out.
@@ -212,6 +212,39 @@ The counters live in the API process (the app runs as one process, see above) an
 
 Password hashing (bcrypt, cost 10, about 0.1 s per hash) runs on worker threads, so a burst of logins doesn't stall other requests. Existing password hashes keep working.
 
+### Sessions, CSRF and security headers
+
+**Where the login lives.** The web app never stores the token itself. Login and registration set two cookies:
+
+| Cookie | Holds | Flags | Why |
+| --- | --- | --- | --- |
+| `tb_session` | the signed JWT | `HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` in production, expires with the token | Page scripts can't read it, so a cross-site scripting (XSS) bug can't steal the login. Other sites can't make the browser send it. |
+| `tb_csrf` | a random CSRF token (32 bytes) that is also a signed claim inside the JWT | readable by the page, `SameSite=Strict`, `Secure` in production | The app sends it back in an `X-CSRF-Token` header on every change. |
+
+`localStorage` keeps only the signed-in user's name, email and role, so a reload shows the right screens at once. That isn't a credential. On start-up the app confirms it with `GET /api/auth/me`, so an expired or logged-out session goes straight back to the login screen, and a role change is picked up. A token saved in `localStorage` by an older version is deleted on first load.
+
+**CSRF.** Every request that changes something (booking, cancelling, creating, editing or deleting events, adding seats, logging out) and is authenticated by the cookie must carry `X-CSRF-Token` equal to the session's signed claim. Otherwise it gets `403` "Security check failed…" and nothing changes. Another site can't read the token, and a cookie planted by a neighbouring subdomain doesn't help, because the header must match the claim inside the signed JWT. `SameSite=Strict` is a second layer. Reads (GET) don't need the header. Login and registration can't be forged cross-site either: they take a JSON body, which other sites can't send without CORS permission.
+
+**Logout.** `POST /api/auth/logout` revokes the token on the server: its unique id (`jti`) is stored in the `revoked_tokens` table (migration 3) until the token would have expired anyway, then pruned. The cookies are cleared too. From then on that token is refused everywhere, even if it had been copied, and even after a restart. Only that session ends: the same user's logins on other devices keep working. Tokens issued before this change (without a `jti`) are refused, so everyone logs in once after upgrading.
+
+**API clients** (scripts, `curl`) can still use `Authorization: Bearer <token>` with the `token` from the login response. Browsers never add that header by themselves, so Bearer requests need no CSRF token. The web app ignores the `token` field.
+
+**Security headers**, on every response from the API (no extra dependency):
+
+| Header | Value |
+| --- | --- |
+| `Content-Security-Policy` (pages) | `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. Only the app's own script files run: no inline scripts and no `eval`, so injected markup can't run code. |
+| `Content-Security-Policy` (`/api`) | `default-src 'none'; frame-ancestors 'none'` |
+| `Strict-Transport-Security` | `max-age=15552000` (180 days), only when `COOKIE_SECURE` is on (production) |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` (no clickjacking, also covered by `frame-ancestors`) |
+| `Referrer-Policy` | `no-referrer` |
+| `Cross-Origin-Opener-Policy` / `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Permissions-Policy` | camera, microphone, geolocation, payment and USB off |
+| `Cache-Control` (`/api`) | `no-store`, so bookings and profiles don't sit in caches |
+
+The page CSP applies where the API serves the built frontend (`STATIC_DIR`). The Vite dev server (`npm run dev`, port 5173) doesn't send it, because hot reloading needs inline scripts. Behind your own reverse proxy that serves `frontend/dist`, add the same `Content-Security-Policy` there. React escapes everything it renders, and the app uses no `dangerouslySetInnerHTML` or `eval`.
+
 ### Logs and request IDs
 
 The server writes **one JSON line per request** to stdout, ready for any log collector:
@@ -230,7 +263,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 290 tests
+npm test            # 320 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -238,7 +271,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 64 tests
+npm test            # 77 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -247,8 +280,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 14 | 290 passed | see report |
-| Frontend | 9 | 64 passed | see report |
+| Backend | 15 | 320 passed | see report |
+| Frontend | 10 | 77 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -256,8 +289,9 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 |---|---|
 | `health.test.ts` | Health check, including 503 when the database is closed or the schema is missing |
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
-| `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
+| `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), migration 3 (revoked tokens table), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
+| `sessionSecurity.test.ts` | Session cookie flags (HttpOnly, SameSite, Path, Secure), CSRF required for every cookie-authenticated change (missing, wrong, other session's, planted cookie), Bearer clients, `/me`, logout revokes the token (also after restart, only that session, pruning), security headers and the page CSP |
 | `ticketLimits.test.ts` | Normal bookings up to 10, over-limit and huge counts refused (400), non-number and bypass payloads, extra fields ignored, per-customer limit across bookings (409 with remaining), parallel requests, cancellations, per event and per customer, existing holdings |
 | `rateLimit.test.ts` | Login limits per account and per address (lockout, wait message, Retry-After, reset after success, parallel attempts, no lockout from elsewhere), registration limit, forged X-Forwarded-For ignored (directly and behind a proxy), memory bounds |
 | `passwordHasher.test.ts` | bcrypt on worker threads: hash and verify, old hashes still valid, concurrent checks, no event-loop stalls, errors, restart, loads without TypeScript support (Node 20) |
@@ -266,7 +300,7 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
-| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules and `TRUST_PROXY` validation), helpers |
+| `infrastructure.test.ts` | Persistence, DB constraints, 404 route, CORS, seed idempotency, config (including the production `JWT_SECRET` rules, `TRUST_PROXY` validation and `COOKIE_SECURE`), helpers |
 | `staticFrontend.test.ts` | Serving the built frontend: index.html and deep links, asset caching, `/api` 404s untouched, missing `index.html` |
 
 ---
@@ -284,6 +318,7 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
 | `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
+| `COOKIE_SECURE` | `true` in production, `false` otherwise | Marks the login cookies `Secure` (sent only over HTTPS, and to `localhost`) and turns on HSTS. Set `false` only to test a production build over plain HTTP on another machine |
 | `TRUST_PROXY` | unset (off) | Behind a reverse proxy: the proxy's address(es), so the real client address is used for login limits. `loopback`, an IP, a subnet like `10.0.0.0/8`, or `uniquelocal`, comma-separated. `true` and hop counts are refused (spoofable). Leave unset otherwise |
 | `ADMIN_EMAIL` | `admin@ticketbooth.test` | First admin, created by `npm run seed` |
 | `ADMIN_PASSWORD` | — (required for seeding) | First admin's password |
@@ -296,13 +331,15 @@ Frontend (`frontend/.env`, optional): `VITE_API_PROXY`, where the dev server for
 
 ## API reference
 
-All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Errors look like `{ "error": "message", "details": [{ "field", "message" }] }`.
+All bodies are JSON. Protected routes need the session cookie that login sets (the web app) or `Authorization: Bearer <token>` (API clients). With the cookie, requests that change something also need the `X-CSRF-Token` header ([details](#sessions-csrf-and-security-headers)). Errors look like `{ "error": "message", "details": [{ "field", "message" }] }`.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | anyone | `{ "status": "ok", "database": "ok" }`, or 503 `{ "status": "error", "database": "unreachable" }` when the database can't be queried |
-| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user }` (always role `user`). 429 past the [registration limit](#login-and-registration-limits) |
-| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user }`. 429 after too many failed attempts |
+| POST | `/api/auth/register` | anyone | `{ name, email, password }` → 201 `{ token, user, csrfToken }` and the session cookies (always role `user`). 429 past the [registration limit](#login-and-registration-limits) |
+| POST | `/api/auth/login` | anyone | `{ email, password }` → `{ token, user, csrfToken }` and the session cookies. 429 after too many failed attempts |
+| GET | `/api/auth/me` | logged in | `{ user, csrfToken }` for the current session; 401 when it's expired or logged out |
+| POST | `/api/auth/logout` | logged in | Revokes this session's token on the server and clears the cookies → 204 |
 | GET | `/api/events` | logged in | Upcoming events, soonest first |
 | GET | `/api/events/search` | logged in | `q`, `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `includePast` |
 | GET | `/api/events/:id` | logged in | One event |
@@ -315,7 +352,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 | GET | `/api/bookings/me` | logged in | Caller's bookings, newest first, with event summary |
 | POST | `/api/bookings/:id/cancel` | owner | Cancel → updated booking |
 
-Main status codes: 400 validation (incl. invalid JSON and non-numeric ids), 401 not logged in or session invalid, 403 wrong role or not your booking, 404 unknown event/booking/route, 409 duplicate email or code, sold out, too few seats, already started, already cancelled, 500 generic message plus a `requestId` (details only in the server log, under the same id), 503 health check failed. Every response has an `X-Request-Id` header.
+Main status codes: 400 validation (incl. invalid JSON and non-numeric ids), 401 not logged in or session invalid (expired, logged out), 403 wrong role, not your booking, or missing CSRF token, 404 unknown event/booking/route, 409 duplicate email or code, sold out, too few seats, already started, already cancelled, 500 generic message plus a `requestId` (details only in the server log, under the same id), 503 health check failed. Every response has an `X-Request-Id` header.
 
 Example:
 
@@ -336,8 +373,8 @@ authenticate → check role → validate body/query (zod) → service (business 
 - **`app.ts`** wires everything from its dependencies (database, clock, secret) with no globals, so each test builds its own app.
 - **Repositories** hold all SQL, always with bound parameters. LIKE wildcards in search text are escaped.
 - **Services** hold the rules and transactions. They depend on repository classes and a `Clock` interface, not on Express.
-- **Auth middleware** re-loads the user from the database on every request, so a deleted account or a role change applies immediately. The database role, not the token's, decides permissions.
-- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (session in localStorage, context, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks). A 401 on an authenticated request clears the session, which sends the user back to the login screen.
+- **Auth middleware** accepts the session cookie (plus the CSRF header for changes) or a Bearer token, refuses revoked tokens, and re-loads the user from the database on every request, so a deleted account or a role change applies immediately. The database role, not the token's, decides permissions.
+- **Frontend:** `api/` (typed fetch client and one function per endpoint), `auth/` (remembered profile, CSRF token from its cookie, start-up session check, server logout, route guard), `components/`, `pages/`, `admin/`, `lib/` (formatting, hooks). A 401 on an authenticated request clears the session, which sends the user back to the login screen.
 
 ---
 
@@ -352,7 +389,7 @@ backend/
     repositories/  all SQL
     services/      auth, events, bookings (business rules), bcrypt worker pool
     routes/        handlers + zod schemas
-    http/          auth middleware, errors, presenters, validation, rate limits, static frontend serving
+    http/          auth middleware (cookie + CSRF, Bearer), session cookies, security headers, errors, presenters, validation, rate limits, static frontend serving
     scripts/       CLIs: seed, migrate, backup, restore (+ seedData.ts)
   tests/           one file per feature + helpers.ts (test app, fake clock, sign-up helpers)
   build.mjs        production build (esbuild) → dist/
@@ -396,7 +433,9 @@ prompts/           AI chat history (see "My AI Usage")
 | `npm run seed` says `ADMIN_PASSWORD must be 8-128 characters` | Set it in `backend/.env`. |
 | `Configuration error: JWT_SECRET must be set` / `must be at least 32 characters` / `must not be the development fallback` | The compiled server (`npm start`) always needs a random `JWT_SECRET` of at least 32 characters, even with `NODE_ENV=development` (see [Production](#production)). For local development without a secret, use `npm run dev`. |
 | `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |
-| Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. |
+| Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. (Also expected once after upgrading to the cookie-based login.) |
+| Login seems to work but you're immediately back on the login screen (production build) | The login cookie is `Secure` in production, so the browser drops it over plain HTTP from another machine. Serve over HTTPS, or set `COOKIE_SECURE=false` for a local test. |
+| "Security check failed: this request is missing its CSRF token" | The `tb_csrf` cookie was deleted or belongs to an older login. Reload the page, or log out and in again. |
 | `better-sqlite3` fails to install | It ships prebuilt binaries for current Node versions. On an unusual platform, install build tools (Python + a C++ compiler) and run `npm install` again. |
 | Start again with fresh data | Stop the API, run `npm run backup` if you might want the data back, delete `backend/data/`, then run `npm run seed`. |
 | `Database schema version N is newer than this version of Ticketbooth supports` | The database was used by a newer release. Deploy that release again, or restore a backup made with this one (`npm run restore`). |

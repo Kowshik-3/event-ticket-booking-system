@@ -44,6 +44,20 @@ export const MIGRATIONS: readonly Migration[] = [
         END;
       `),
   },
+  {
+    version: 3,
+    name: 'revoked sessions: tokens ended by logout',
+    // One row per logged-out token (its jti), kept until the token would have expired
+    // anyway; rows past expires_at (Unix seconds) are pruned on logout.
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS revoked_tokens (
+          jti        TEXT    PRIMARY KEY,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens (expires_at);
+      `),
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;

@@ -19,6 +19,8 @@ export interface AppConfig {
   staticDir: string | undefined;
   /** Trusted reverse proxies (addresses or subnets), or false. See parseTrustProxy. */
   trustProxy: false | string;
+  /** Session cookies are Secure (HTTPS only) and HSTS is sent. COOKIE_SECURE; defaults to isProduction. */
+  secureCookies: boolean;
 }
 
 export interface ConfigOptions {
@@ -71,7 +73,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: Config
     clientOrigin: env.CLIENT_ORIGIN?.trim() || 'http://localhost:5173',
     staticDir: env.STATIC_DIR?.trim() || undefined,
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    secureCookies: parseBoolean('COOKIE_SECURE', env.COOKIE_SECURE, isProduction),
   };
+}
+
+/** "true"/"false" (any case), or `fallback` when unset. Anything else is a configuration error. */
+function parseBoolean(name: string, value: string | undefined, fallback: boolean): boolean {
+  const v = value?.trim().toLowerCase();
+  if (!v) return fallback;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  throw new Error(`${name} must be "true" or "false", got "${value}"`);
 }
 
 /** Throws unless `secret` is set, long enough and not the development fallback. */

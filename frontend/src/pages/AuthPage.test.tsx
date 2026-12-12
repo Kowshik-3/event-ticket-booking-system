@@ -23,7 +23,7 @@ describe('AuthPage', () => {
 
   it('logs in, stores the session and opens the dashboard', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.login).mockResolvedValue({ token: 'abc', user: customer });
+    vi.mocked(api.login).mockResolvedValue({ user: customer, csrfToken: 'csrf' });
     renderWithProviders(<AppRoutes />, { route: '/login' });
 
     await user.type(screen.getByLabelText('Email'), 'asha@example.com');
@@ -32,12 +32,14 @@ describe('AuthPage', () => {
 
     expect(api.login).toHaveBeenCalledWith({ email: 'asha@example.com', password: 'correct-horse' });
     expect(await screen.findByRole('heading', { name: /What's on next, Asha\?/ })).toBeInTheDocument();
-    expect(session.getToken()).toBe('abc');
+    expect(session.get()).toEqual({ user: customer });
+    // The token is never kept where page scripts could read it.
+    expect(localStorage.getItem('ticketbooth.session')).not.toMatch(/token/i);
   });
 
   it('shows "One moment…" while sending', async () => {
     const user = userEvent.setup();
-    const pending = deferred<{ token: string; user: typeof customer }>();
+    const pending = deferred<{ user: typeof customer; csrfToken: string }>();
     vi.mocked(api.login).mockReturnValue(pending.promise);
     renderWithProviders(<AppRoutes />, { route: '/login' });
 
@@ -46,7 +48,7 @@ describe('AuthPage', () => {
     await user.click(screen.getByRole('button', { name: 'Log in' }));
 
     expect(screen.getByRole('button', { name: 'One moment…' })).toBeDisabled();
-    pending.resolve({ token: 't', user: customer });
+    pending.resolve({ user: customer, csrfToken: 'csrf' });
     await screen.findByRole('heading', { name: /What's on next/ });
   });
 
@@ -116,7 +118,7 @@ describe('AuthPage', () => {
   it('explains a login rate limit (429) and lets the user try again later', async () => {
     const user = userEvent.setup();
     const message = 'Too many failed login attempts. Please wait and try again in 15 minutes.';
-    vi.mocked(api.login).mockRejectedValueOnce(new ApiError(429, message)).mockResolvedValueOnce({ token: 'abc', user: customer });
+    vi.mocked(api.login).mockRejectedValueOnce(new ApiError(429, message)).mockResolvedValueOnce({ user: customer, csrfToken: 'csrf' });
     renderWithProviders(<AppRoutes />, { route: '/login' });
 
     await user.type(screen.getByLabelText('Email'), 'asha@example.com');
@@ -142,6 +144,6 @@ describe('AuthPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(session.getToken()).toBeNull();
+    expect(session.get()).toBeNull();
   });
 });

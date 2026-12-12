@@ -24,6 +24,10 @@ try {
   process.exit(1);
 }
 
+if (config.isProduction && !config.secureCookies) {
+  console.warn('COOKIE_SECURE=false: login cookies will also be sent over plain HTTP. Only do this for local testing.');
+}
+
 if (config.usingDevSecret) {
   console.warn('JWT_SECRET is not set: using the development-only fallback secret. Never do this in production.');
 }
@@ -36,6 +40,7 @@ const app = createApp({
   clientOrigin: config.clientOrigin,
   staticDir: config.staticDir,
   trustProxy: config.trustProxy,
+  secureCookies: config.secureCookies,
   requestLog: jsonLinesSink,
 });
 

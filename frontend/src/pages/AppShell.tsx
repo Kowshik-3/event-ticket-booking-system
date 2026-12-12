@@ -43,8 +43,8 @@ export function AppShell() {
               <button
                 type="button"
                 className="btn-secondary px-3 py-1.5"
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   navigate('/login', { replace: true });
                 }}
               >

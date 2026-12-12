@@ -1,4 +1,4 @@
-import { session } from '../auth/session';
+import { csrfToken, session } from '../auth/session';
 
 export interface FieldError {
   field: string;
@@ -31,14 +31,19 @@ export const NETWORK_ERROR_MESSAGE = 'Could not reach the server. Check that the
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /**
- * Sends a JSON request to `/api{path}` with the stored bearer token.
- * A 401 on an authenticated request clears the session, which logs the user out.
+ * Sends a JSON request to `/api{path}`. The browser attaches the HttpOnly session cookie by
+ * itself; requests that change something also send the session's CSRF token, which the
+ * server requires so that other sites can't act with the user's cookie.
+ * A 401 while signed in clears the session, which logs the user out.
  * Never retries on its own: booking and cancelling only happen when the user clicks.
  */
 export async function apiRequest<T>(method: Method, path: string, body?: unknown): Promise<T> {
-  const token = session.getToken();
+  const signedIn = session.get() !== null;
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (method !== 'GET') {
+    const csrf = csrfToken();
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let response: Response;
@@ -46,6 +51,7 @@ export async function apiRequest<T>(method: Method, path: string, body?: unknown
     response = await fetch(`/api${path}`, {
       method,
       headers,
+      credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -63,7 +69,7 @@ export async function apiRequest<T>(method: Method, path: string, body?: unknown
 
   if (!response.ok) {
     const payload = (data ?? {}) as { error?: string; details?: FieldError[] };
-    if (response.status === 401 && token) session.clear();
+    if (response.status === 401 && signedIn) session.clear();
     throw new ApiError(
       response.status,
       payload.error ?? `Request failed with status ${response.status}`,

@@ -1,26 +1,38 @@
 import type { User } from '../api/types';
 
 /**
- * The logged-in session, kept in localStorage so a reload keeps you signed in.
+ * Who is signed in, remembered in localStorage so a reload shows the right screens at once.
+ *
+ * This is NOT the credential. The login token lives in an HttpOnly cookie that page scripts
+ * can't read (so an injected script can't steal it), and the server checks it on every
+ * request. A remembered user whose cookie is gone, expired or logged out is cleared by the
+ * first 401 (see apiRequest) or by the start-up check in AuthProvider.
+ *
  * Listeners are told when it changes, e.g. when a 401 clears it.
  */
 export interface StoredSession {
-  token: string;
   user: User;
 }
 
 type Listener = (session: StoredSession | null) => void;
 
 const STORAGE_KEY = 'ticketbooth.session';
+const CSRF_COOKIE = 'tb_csrf';
 const listeners = new Set<Listener>();
 
 function read(): StoredSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredSession>;
-    if (typeof parsed.token === 'string' && parsed.user && typeof parsed.user.id === 'number') {
-      return parsed as StoredSession;
+    const parsed = JSON.parse(raw) as Partial<StoredSession> & { token?: unknown };
+    if ('token' in parsed) {
+      // Saved by an older version, which kept the JWT here. Remove it: that token is no
+      // longer accepted, and it shouldn't stay readable by scripts.
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    if (parsed.user && typeof parsed.user.id === 'number') {
+      return { user: parsed.user };
     }
   } catch {
     // Corrupt value: treat as logged out.
@@ -28,12 +40,21 @@ function read(): StoredSession | null {
   return null;
 }
 
+/** The session's CSRF token, from the readable cookie the server sets at login. */
+export function csrfToken(): string | null {
+  for (const part of document.cookie.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === CSRF_COOKIE) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
 export const session = {
   get: read,
-  getToken: (): string | null => read()?.token ?? null,
   set(value: StoredSession) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-    listeners.forEach((listener) => listener(value));
+    const stored: StoredSession = { user: value.user };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    listeners.forEach((listener) => listener(stored));
   },
   clear() {
     localStorage.removeItem(STORAGE_KEY);

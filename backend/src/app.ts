@@ -7,9 +7,11 @@ import { errorHandler, notFoundHandler, type ErrorLogger } from './http/errors';
 import { healthCheck } from './http/health';
 import { REQUEST_ID_HEADER, requestId, requestLogger, type RequestLogSink } from './http/requestLogging';
 import { DEFAULT_AUTH_RATE_LIMITS, type AuthRateLimits } from './http/rateLimit';
+import { securityHeaders } from './http/securityHeaders';
 import { staticFrontend } from './http/staticFrontend';
 import { BookingRepository } from './repositories/bookingRepository';
 import { EventRepository } from './repositories/eventRepository';
+import { RevokedTokenRepository } from './repositories/revokedTokenRepository';
 import { UserRepository } from './repositories/userRepository';
 import { authRoutes } from './routes/authRoutes';
 import { bookingRoutes } from './routes/bookingRoutes';
@@ -35,6 +37,11 @@ export interface AppDependencies {
   authRateLimits?: AuthRateLimits | false;
   /** Trusted reverse-proxy addresses (Express "trust proxy"), so req.ip is the real client. Off by default. */
   trustProxy?: false | string;
+  /**
+   * The site is served over HTTPS: session cookies are marked Secure and HSTS is sent.
+   * On in production (COOKIE_SECURE); off by default so plain-HTTP development works.
+   */
+  secureCookies?: boolean;
 }
 
 /**
@@ -48,11 +55,17 @@ export function createApp(deps: AppDependencies): Express {
   const events = new EventRepository(deps.db);
   const bookings = new BookingRepository(deps.db);
 
-  const authService = new AuthService(users, clock, {
-    jwtSecret: deps.jwtSecret,
-    jwtExpiresIn: deps.jwtExpiresIn ?? '8h',
-    bcryptRounds: deps.bcryptRounds ?? 10,
-  });
+  const authService = new AuthService(
+    users,
+    clock,
+    {
+      jwtSecret: deps.jwtSecret,
+      jwtExpiresIn: deps.jwtExpiresIn ?? '8h',
+      bcryptRounds: deps.bcryptRounds ?? 10,
+    },
+    new RevokedTokenRepository(deps.db),
+  );
+  const secureCookies = deps.secureCookies ?? false;
   const eventService = new EventService(events, clock, bookings, deps.db);
   const bookingService = new BookingService(deps.db, events, bookings, clock);
 
@@ -62,6 +75,7 @@ export function createApp(deps: AppDependencies): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', deps.trustProxy ?? false);
   app.use(requestId);
+  app.use(securityHeaders({ hsts: secureCookies }));
   if (deps.requestLog) app.use(requestLogger(deps.requestLog));
   app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173', exposedHeaders: [REQUEST_ID_HEADER] }));
   app.use(express.json({ limit: '100kb' }));
@@ -69,7 +83,14 @@ export function createApp(deps: AppDependencies): Express {
   app.get('/api/health', healthCheck(deps.db, logger));
 
   const authenticated = requireAuth(authService);
-  app.use('/api/auth', authRoutes(authService, clock, deps.authRateLimits ?? DEFAULT_AUTH_RATE_LIMITS));
+  app.use(
+    '/api/auth',
+    authRoutes(authService, clock, {
+      requireAuth: authenticated,
+      limits: deps.authRateLimits ?? DEFAULT_AUTH_RATE_LIMITS,
+      secureCookies,
+    }),
+  );
   app.use('/api/events', authenticated, eventRoutes(eventService, bookingService));
   app.use('/api/bookings', authenticated, bookingRoutes(bookingService));
 

@@ -179,6 +179,15 @@ describe('infrastructure', () => {
     it('rejects an invalid port', () => {
       expect(() => loadConfig({ PORT: 'abc' })).toThrow('PORT');
     });
+
+    it('COOKIE_SECURE: Secure session cookies in production, plain HTTP allowed in development (TB-17)', () => {
+      expect(loadConfig({}).secureCookies).toBe(false);
+      expect(loadConfig({ NODE_ENV: 'production', JWT_SECRET: STRONG_SECRET }).secureCookies).toBe(true);
+      expect(loadConfig({ JWT_SECRET: STRONG_SECRET }, { productionBuild: true }).secureCookies).toBe(true);
+      expect(loadConfig({ NODE_ENV: 'production', JWT_SECRET: STRONG_SECRET, COOKIE_SECURE: 'false' }).secureCookies).toBe(false);
+      expect(loadConfig({ COOKIE_SECURE: ' TRUE ' }).secureCookies).toBe(true);
+      expect(() => loadConfig({ COOKIE_SECURE: 'yes' })).toThrow('COOKIE_SECURE must be "true" or "false"');
+    });
   });
 
   describe('helpers', () => {

@@ -1,7 +1,9 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { isUniqueViolation } from '../db/connection';
 import type { Clock } from '../domain/clock';
 import type { User } from '../domain/types';
+import type { RevokedTokenRepository } from '../repositories/revokedTokenRepository';
 import type { UserRepository } from '../repositories/userRepository';
 import { conflict, unauthorized } from '../http/errors';
 import { passwordHasher as defaultHasher, type PasswordHasher } from './passwordHasher';
@@ -23,9 +25,21 @@ export interface LoginInput {
   password: string;
 }
 
+/** What a valid token says about its session. */
+export interface SessionClaims {
+  userId: number;
+  /** Unique token id: what logout revokes. */
+  jti: string;
+  /** The CSRF token bound to this session: cookie-authenticated writes must echo it in X-CSRF-Token. */
+  csrf: string;
+  /** Expiry, Unix seconds. */
+  exp: number;
+}
+
 export interface AuthResult {
   token: string;
   user: User;
+  session: SessionClaims;
 }
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
@@ -40,6 +54,7 @@ export class AuthService {
     private readonly users: UserRepository,
     private readonly clock: Clock,
     private readonly settings: AuthSettings,
+    private readonly revoked: RevokedTokenRepository,
     private readonly hasher: PasswordHasher = defaultHasher,
   ) {}
 
@@ -59,7 +74,7 @@ export class AuthService {
         role: 'user',
         createdAt: this.clock.now().toISOString(),
       });
-      return { token: this.issueToken(user), user };
+      return { ...this.issueToken(user), user };
     } catch (error) {
       if (isUniqueViolation(error)) throw conflict('That email is already registered');
       throw error;
@@ -73,42 +88,67 @@ export class AuthService {
     if (!user || !passwordMatches) {
       throw unauthorized(INVALID_CREDENTIALS);
     }
-    return { token: this.issueToken(user), user };
+    return { ...this.issueToken(user), user };
   }
 
-  /** Signed token: `sub` = user id, `role` claim, expiry from settings. */
-  issueToken(user: User): string {
-    return jwt.sign(
-      { role: user.role, iat: this.nowInSeconds() },
+  /**
+   * Signed token: `sub` = user id, `role` claim, a unique `jti` (so this one session can be
+   * revoked), a random `csrf` value, and the expiry from settings.
+   */
+  issueToken(user: User): { token: string; session: SessionClaims } {
+    const jti = randomUUID();
+    const csrf = randomBytes(32).toString('base64url');
+    const token = jwt.sign(
+      { role: user.role, csrf, iat: this.nowInSeconds() },
       this.settings.jwtSecret,
       {
         subject: String(user.id),
         expiresIn: this.settings.jwtExpiresIn as jwt.SignOptions['expiresIn'],
         algorithm: 'HS256',
+        jwtid: jti,
       },
     );
+    const exp = (jwt.decode(token) as jwt.JwtPayload).exp!;
+    return { token, session: { userId: user.id, jti, csrf, exp } };
   }
 
-  /** Returns the user id from a valid token, or throws 401. */
-  verifyToken(token: string): number {
+  /**
+   * The session of a valid, unrevoked token, or throws 401. Tokens without a jti or csrf
+   * claim (issued before logout could revoke them) are refused too.
+   */
+  verifyToken(token: string): SessionClaims {
+    let claims: SessionClaims;
     try {
       const payload = jwt.verify(token, this.settings.jwtSecret, {
         algorithms: ['HS256'],
         clockTimestamp: this.nowInSeconds(),
       });
-      const userId = typeof payload === 'object' ? Number(payload.sub) : NaN;
+      if (typeof payload !== 'object') throw new Error('bad payload');
+      const userId = Number(payload.sub);
       if (!Number.isInteger(userId) || userId <= 0) throw new Error('bad subject');
-      return userId;
+      if (typeof payload.jti !== 'string' || !payload.jti) throw new Error('no jti');
+      if (typeof payload.csrf !== 'string' || !payload.csrf) throw new Error('no csrf');
+      if (typeof payload.exp !== 'number') throw new Error('no exp');
+      claims = { userId, jti: payload.jti, csrf: payload.csrf, exp: payload.exp };
     } catch {
       throw unauthorized(INVALID_SESSION);
     }
+    if (this.revoked.isRevoked(claims.jti)) throw unauthorized(INVALID_SESSION);
+    return claims;
   }
 
   /** Re-loads the user on every request, so deleted accounts and role changes apply at once. */
-  authenticate(token: string): User {
-    const user = this.users.findById(this.verifyToken(token));
+  authenticate(token: string): { user: User; session: SessionClaims } {
+    const session = this.verifyToken(token);
+    const user = this.users.findById(session.userId);
     if (!user) throw unauthorized(INVALID_SESSION);
-    return user;
+    return { user, session };
+  }
+
+  /** Ends one session on the server: its token is refused from now on, even before it expires. */
+  logout(session: SessionClaims): void {
+    this.revoked.revoke(session.jti, session.exp);
+    this.revoked.pruneExpired(this.nowInSeconds());
   }
 
   private getDummyHash(): Promise<string> {

@@ -62,7 +62,7 @@ export function makeBooking(
 
 /** Renders inside router, auth and toast providers, optionally logged in as `user`. */
 export function renderWithProviders(ui: ReactElement, { route = '/', user }: { route?: string; user?: User } = {}) {
-  if (user) session.set({ token: 'test-token', user });
+  if (user) session.set({ user });
   return render(
     <MemoryRouter initialEntries={[route]}>
       <AuthProvider>

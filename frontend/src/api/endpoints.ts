@@ -2,6 +2,7 @@ import { apiRequest } from './client';
 import type {
   AuthResponse,
   Booking,
+  CurrentSession,
   BookingSummary,
   EventDetailsInput,
   EventInput,
@@ -15,6 +16,12 @@ export const api = {
     apiRequest<AuthResponse>('POST', '/auth/register', body),
 
   login: (body: { email: string; password: string }) => apiRequest<AuthResponse>('POST', '/auth/login', body),
+
+  /** Who the session cookie belongs to; 401 when it's missing, expired or logged out. */
+  me: () => apiRequest<CurrentSession>('GET', '/auth/me'),
+
+  /** Revokes the session on the server and clears its cookies. */
+  logout: () => apiRequest<void>('POST', '/auth/logout'),
 
   listEvents: () => apiRequest<TicketEvent[]>('GET', '/events'),
 

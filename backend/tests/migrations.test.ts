@@ -48,7 +48,7 @@ describe('database migrations (PRAGMA user_version)', () => {
   it('creates a new database at the latest version with every table', () => {
     const db = openDatabase(path);
     expect(schemaVersion(db)).toBe(LATEST_SCHEMA_VERSION);
-    expect(tables(db)).toEqual(['bookings', 'events', 'users']);
+    expect(tables(db)).toEqual(['bookings', 'events', 'revoked_tokens', 'users']);
     db.close();
   });
 
