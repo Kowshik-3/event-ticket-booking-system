@@ -19,11 +19,11 @@ export interface AppConfig {
 
 export interface ConfigOptions {
   /**
-   * NODE_ENV to assume when the variable is not set. `development` for `npm run dev`
-   * and the tests; the production build passes `production`, so a forgotten
-   * NODE_ENV can never fall back to the development secret.
+   * True for the compiled production server (`npm start`). It then defaults NODE_ENV
+   * to `production` and ALWAYS requires a strong JWT_SECRET, whatever NODE_ENV says:
+   * only the TypeScript sources (`npm run dev`, tests) may use the development fallback.
    */
-  defaultNodeEnv?: string;
+  productionBuild?: boolean;
 }
 
 /** Used only outside production so `npm run dev` works without any setup. */
@@ -33,22 +33,15 @@ export const DEV_ONLY_JWT_SECRET = 'dev-only-insecure-secret-do-not-use-in-produ
 export const MIN_PRODUCTION_SECRET_LENGTH = 32;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: ConfigOptions = {}): AppConfig {
-  const nodeEnv = env.NODE_ENV?.trim() || options.defaultNodeEnv || 'development';
+  const productionBuild = options.productionBuild === true;
+  const nodeEnv = env.NODE_ENV?.trim() || (productionBuild ? 'production' : 'development');
   const isProduction = nodeEnv === 'production';
   const jwtSecret = env.JWT_SECRET?.trim();
 
-  if (isProduction) {
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET must be set when NODE_ENV=production');
-    }
-    if (jwtSecret.length < MIN_PRODUCTION_SECRET_LENGTH) {
-      throw new Error(
-        `JWT_SECRET must be at least ${MIN_PRODUCTION_SECRET_LENGTH} characters when NODE_ENV=production`,
-      );
-    }
-    if (jwtSecret === DEV_ONLY_JWT_SECRET) {
-      throw new Error('JWT_SECRET must not be the development fallback secret when NODE_ENV=production');
-    }
+  if (productionBuild) {
+    assertStrongSecret(jwtSecret, 'for the production build (npm start)');
+  } else if (isProduction) {
+    assertStrongSecret(jwtSecret, 'when NODE_ENV=production');
   }
 
   const port = Number(env.PORT ?? 4000);
@@ -67,4 +60,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: Config
     clientOrigin: env.CLIENT_ORIGIN?.trim() || 'http://localhost:5173',
     staticDir: env.STATIC_DIR?.trim() || undefined,
   };
+}
+
+/** Throws unless `secret` is set, long enough and not the development fallback. */
+function assertStrongSecret(secret: string | undefined, context: string): asserts secret is string {
+  if (!secret) {
+    throw new Error(`JWT_SECRET must be set ${context}`);
+  }
+  if (secret.length < MIN_PRODUCTION_SECRET_LENGTH) {
+    throw new Error(`JWT_SECRET must be at least ${MIN_PRODUCTION_SECRET_LENGTH} characters ${context}`);
+  }
+  if (secret === DEV_ONLY_JWT_SECRET) {
+    throw new Error(`JWT_SECRET must not be the development fallback secret ${context}`);
+  }
 }

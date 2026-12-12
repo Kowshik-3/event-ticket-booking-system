@@ -5,16 +5,16 @@ import { openDatabase } from './db/connection';
 import { assertStaticDir } from './http/staticFrontend';
 
 /**
- * Replaced with "production" by the production build (see `npm run build`), so the
- * compiled server never falls back to development settings when NODE_ENV is unset.
+ * Replaced with "production" by the production build (see `npm run build`). The compiled
+ * server then always requires a strong JWT_SECRET, even if NODE_ENV=development is set.
  * Undefined when running the TypeScript source with tsx (`npm run dev`).
  */
 declare const __TICKETBOOTH_BUILD_ENV__: string | undefined;
-const buildEnv = typeof __TICKETBOOTH_BUILD_ENV__ === 'string' ? __TICKETBOOTH_BUILD_ENV__ : undefined;
+const productionBuild = typeof __TICKETBOOTH_BUILD_ENV__ === 'string' && __TICKETBOOTH_BUILD_ENV__ === 'production';
 
 let config: AppConfig;
 try {
-  config = loadConfig(process.env, { defaultNodeEnv: buildEnv });
+  config = loadConfig(process.env, { productionBuild });
   // Checked before the database is opened, so a bad setting has no side effects.
   if (config.staticDir) assertStaticDir(config.staticDir);
 } catch (error) {

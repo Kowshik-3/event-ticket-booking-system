@@ -131,7 +131,7 @@ Generate a secret with:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-**The production server refuses to start** (exit code 1, with a message saying why) when `JWT_SECRET` is missing, shorter than 32 characters, or equal to the development fallback, or when `STATIC_DIR` has no `index.html`. The compiled server treats a missing `NODE_ENV` as `production`, so forgetting to set it can't silently enable the development secret. Only an explicit `NODE_ENV=development` does that.
+**The production server refuses to start** (exit code 1, with a message saying why) when `JWT_SECRET` is missing, shorter than 32 characters, or equal to the development fallback, or when `STATIC_DIR` has no `index.html`. These checks are built into the compiled server and apply **whatever `NODE_ENV` is set to**, including `development`. The development fallback secret only exists for `npm run dev` (the TypeScript sources), never for `npm start`.
 
 ### 3. Seed and start
 
@@ -210,8 +210,8 @@ Backend variables (`backend/.env`, see [`backend/.env.example`](backend/.env.exa
 |---|---|---|
 | `PORT` | `4000` | API port |
 | `DB_PATH` | `./data/ticketbooth.db` | SQLite file (created on first start) |
-| `NODE_ENV` | `development` with `npm run dev`; `production` for the compiled server (`npm start`) | Selects production rules |
-| `JWT_SECRET` | dev-only fallback (development only) | Token signing secret. **Required in production, at least 32 characters**, and never the dev fallback |
+| `NODE_ENV` | `development` with `npm run dev`; `production` for the compiled server (`npm start`) | Reported at startup. With `npm run dev`, `production` turns on the strict `JWT_SECRET` rules. The compiled server always applies them |
+| `JWT_SECRET` | dev-only fallback (`npm run dev` only) | Token signing secret. **Always required by the compiled server (`npm start`), at least 32 characters**, and never the dev fallback |
 | `JWT_EXPIRES_IN` | `8h` | Token lifetime |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only origin allowed by CORS (only matters when the frontend is on another origin) |
 | `STATIC_DIR` | unset (API only) | Folder with the built frontend to serve from the API, e.g. `../frontend/dist`. Must contain `index.html` |
@@ -322,7 +322,7 @@ prompts/           AI chat history (see "My AI Usage")
 |---|---|
 | Red alert "Could not reach the server" in the web app | Start the API (`cd backend && npm run dev`) and reload. Check `VITE_API_PROXY` if you changed the port. |
 | `npm run seed` says `ADMIN_PASSWORD must be 8-128 characters` | Set it in `backend/.env`. |
-| `Configuration error: JWT_SECRET must be set` / `must be at least 32 characters` / `must not be the development fallback` | The compiled server runs in production mode. Set a random `JWT_SECRET` of at least 32 characters (see [Production](#production)). For a local, non-production run of the compiled server only, set `NODE_ENV=development`. |
+| `Configuration error: JWT_SECRET must be set` / `must be at least 32 characters` / `must not be the development fallback` | The compiled server (`npm start`) always needs a random `JWT_SECRET` of at least 32 characters, even with `NODE_ENV=development` (see [Production](#production)). For local development without a secret, use `npm run dev`. |
 | `STATIC_DIR must contain index.html` | Run `npm run build` in `frontend/`, and check that `STATIC_DIR` is correct relative to the folder you start the API from. |
 | Everyone was logged out after restarting the API | You changed `JWT_SECRET`, so old tokens no longer verify. Log in again. |
 | `better-sqlite3` fails to install | It ships prebuilt binaries for current Node versions. On an unusual platform, install build tools (Python + a C++ compiler) and run `npm install` again. |

@@ -114,9 +114,43 @@ describe('infrastructure', () => {
       });
     });
 
-    it('treats a missing NODE_ENV as production when the build says so', () => {
-      expect(() => loadConfig({}, { defaultNodeEnv: 'production' })).toThrow('JWT_SECRET must be set');
-      expect(loadConfig({ NODE_ENV: 'development' }, { defaultNodeEnv: 'production' }).isProduction).toBe(false);
+    describe('compiled production build (productionBuild: true)', () => {
+      const build = { productionBuild: true };
+
+      it('defaults NODE_ENV to production', () => {
+        expect(loadConfig({ JWT_SECRET: STRONG_SECRET }, build)).toMatchObject({ nodeEnv: 'production', isProduction: true });
+      });
+
+      it.each(['development', 'test', 'staging', 'production', ''])(
+        'requires JWT_SECRET even when NODE_ENV=%j',
+        (nodeEnv) => {
+          expect(() => loadConfig({ NODE_ENV: nodeEnv }, build)).toThrow(
+            'JWT_SECRET must be set for the production build',
+          );
+        },
+      );
+
+      it('rejects a short secret even when NODE_ENV=development', () => {
+        expect(() =>
+          loadConfig({ NODE_ENV: 'development', JWT_SECRET: 'x'.repeat(MIN_PRODUCTION_SECRET_LENGTH - 1) }, build),
+        ).toThrow(`at least ${MIN_PRODUCTION_SECRET_LENGTH} characters for the production build`);
+      });
+
+      it('rejects the development fallback even when NODE_ENV=development', () => {
+        expect(() => loadConfig({ NODE_ENV: 'development', JWT_SECRET: DEV_ONLY_JWT_SECRET }, build)).toThrow(
+          'must not be the development fallback secret for the production build',
+        );
+      });
+
+      it('never uses the development fallback, whatever NODE_ENV says', () => {
+        const config = loadConfig({ NODE_ENV: 'development', JWT_SECRET: STRONG_SECRET }, build);
+        expect(config).toMatchObject({ nodeEnv: 'development', jwtSecret: STRONG_SECRET, usingDevSecret: false });
+      });
+    });
+
+    it('lets only the source (dev) startup use the fallback when NODE_ENV=development', () => {
+      expect(loadConfig({ NODE_ENV: 'development' })).toMatchObject({ usingDevSecret: true });
+      expect(loadConfig({ NODE_ENV: 'development' }, { productionBuild: false })).toMatchObject({ usingDevSecret: true });
     });
 
     it('uses the development fallback secret only outside production', () => {
