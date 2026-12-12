@@ -390,12 +390,12 @@ npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
 
-**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites, as generated on 2026-12-11 (an earlier snapshot with 144 backend tests; the counts below are from the latest run on 2026-12-12).
+**Test report:** [docs/test-report.md](docs/test-report.md) has the full verbose output and coverage tables of both suites, from the latest run on 2026-12-12.
 
-| Suite | Files | Tests | Line coverage |
-|---|---|---|---|
-| Backend | 23 | 404 passed | see report |
-| Frontend | 23 | 217 passed | see report |
+| Suite | Files | Tests | Line coverage | Branch coverage |
+|---|---|---|---|---|
+| Backend | 23 | 404 passed | 98.14% | 93.76% |
+| Frontend | 23 | 217 passed | 97.5% | 93.28% |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -518,6 +518,7 @@ frontend/
     api/  auth/  components/  pages/  admin/  lib/  test/
 docs/
   test-report.md
+  screenshots/     README screenshots
 prompts/           AI chat history (see "My AI Usage")
 ```
 
@@ -525,7 +526,35 @@ prompts/           AI chat history (see "My AI Usage")
 
 ## Screenshots
 
-> **To do before submitting:** add screenshots to `docs/screenshots/` and link them here: login, events dashboard, booking dialog, My bookings, Manage events.
+Taken from the running app with the sample data from `npm run seed`. The files are in [`docs/screenshots/`](docs/screenshots/).
+
+**Log in**
+
+![Login page with the Ticketbooth artwork and the login form](docs/screenshots/01-login.png)
+
+**Upcoming events, with search and filters.** The sold-out event's button is disabled.
+
+![Events dashboard with search, category chips, date and price filters, and event cards](docs/screenshots/02-events.png)
+
+**Booking dialog.** Choose the number of tickets and see the total before confirming.
+
+![Book tickets dialog set to 2 tickets, showing the total price](docs/screenshots/03-booking-dialog.png)
+
+**My bookings, with a Cancel button on bookings that can still be cancelled**
+
+![My bookings page listing two confirmed upcoming bookings, each with a Cancel booking button](docs/screenshots/04-my-bookings.png)
+
+**Manage events (admin): edit, add seats and delete**
+
+![Admin Manage events table with price, booked seats, seats left and Edit, + Seats and Delete buttons](docs/screenshots/05-admin-events.png)
+
+**Edit an event (admin)**
+
+![Edit event form with code, category, name, venue, description, start time and price](docs/screenshots/06-admin-edit-event.png)
+
+**On a phone.** The date and price filters fold into a panel.
+
+![Events page at phone width with a collapsible Dates and prices filter](docs/screenshots/07-mobile-events.png)
 
 ---
 
@@ -539,7 +568,7 @@ prompts/           AI chat history (see "My AI Usage")
 - **Seeding** needs `ADMIN_PASSWORD` in `.env`. Nothing secret is hard-coded.
 - **Fonts** (Fraunces, IBM Plex Sans/Mono) load from Google Fonts, with system fallbacks when offline.
 - **Not built:** the spec's optional N1 (a script that regenerates README screenshots).
-- **Test counts** are higher than the spec's estimate (144 backend / 56 frontend versus 97 / 36).
+- **Test counts** are higher than the spec's estimate (404 backend / 217 frontend versus 97 / 36).
 - **Single process:** better-sqlite3 is synchronous, so one API process serializes writes. That is fine for this scale, and the guarded updates keep it correct even with several processes.
 - **Node 25+ and tests:** newer Node versions define a global `localStorage` that hides jsdom's. `frontend/src/test/setup.ts` installs an in-memory Storage for tests. Real browsers are unaffected.
 
@@ -567,25 +596,55 @@ prompts/           AI chat history (see "My AI Usage")
 
 ## My AI Usage
 
-> **Draft: review and complete in your own words before submitting.** The assessment asks for an honest account. The facts below describe how this codebase was produced; the reflection is yours to write.
-
 **Tools used**
-- **Claude Code** (Anthropic's coding agent, running the Claude Opus 5.5 model in the Claude desktop app).
-- *(Add any other tools you used, e.g. the tool that produced the application specification in `specs.md`.)*
+- **Claude Code**, Anthropic's coding agent, running the Claude Opus 5.5 model in the Claude desktop app. I used it for all of the AI-assisted work in this project, across two sessions.
+- Its **built-in browser** (inside the desktop app), which it used to run the production build and check real user journeys at different screen sizes.
 
-**How I used them**
-- I gave Claude Code the kata brief (PDF) and a detailed application specification, and asked it to generate the complete application.
-- Claude Code set up both projects, wrote the backend (schema, repositories, services, routes, validation, seed), the backend test suite, the React frontend and its tests, ran the type-checks, test suites and production build, started both servers, and clicked through the main journey (register → book the last 2 Derby seats → cancel) in a browser to check it end to end.
-- When tests failed, it diagnosed and fixed them. Examples: tests that moved the fake clock past the 8-hour token lifetime needed a fresh login, and Node 26's built-in `localStorage` hid jsdom's in the frontend tests.
-- *(Describe your own reviews, changes and decisions here.)*
+No other AI tool wrote code for this repository.
 
-**Reflection**
-- *(Your reflection on how AI affected your workflow: what it sped up, what you had to check or correct, and what you would do differently.)*
+**How I used it**
+- **Building the first version (11 Dec).** I gave Claude Code the kata brief (PDF) and my application specification (`specs.md`) and asked it to generate the complete application. It set up both projects and wrote the Express/SQLite backend, the React frontend and both test suites. It then ran the type checks, tests and production build, and clicked through register → book → cancel in a browser.
+- **Reviewing before changing anything (12 Dec).** I first asked for a full product review with no code changes: act as a senior engineer, designer, UX specialist and QA analyst, and back every finding with evidence from the code or the running app. That produced the 29 findings (TB-01 to TB-29) that drove the rest of the work.
+- **Making the project safe to change.** Before any fixes, I had it set up Git: a baseline commit, a `.gitignore` that keeps `.env`, databases and backups out, a `.gitattributes` for consistent line endings, and a check of the repository's Git identity.
+- **Fixing findings one at a time.** For each finding I wrote a focused prompt with its own requirements and constraints. Every change had to come with tests, both suites and the production builds had to pass, and only then could it make a separate commit. This covered:
+  - **Production readiness:** production build, refusing insecure configuration, migrations, backup and restore, structured logs and a real health check.
+  - **Security:** rate limiting, non-blocking password hashing, HttpOnly session cookies, CSRF tokens, server-side logout, security headers and CSP, backend ticket limits, and keeping booking history when events are deleted.
+  - **Reliability:** friendly errors with retry, idempotent bookings, booking conflicts.
+- **Finishing the remaining work in one structured prompt.** The last prompt covered:
+  - **Accessibility:** dialogs, focus management, accessible form errors, WCAG AA contrast, page structure.
+  - **UX:** IST times, full descriptions, loading and empty states, mobile and responsive layouts, notifications, cancellation history.
+  - **Performance:** server-side pagination, lighter font loading.
+  - Then a full regression, a security review and a final status audit of every finding.
+- **Debugging.** Claude Code diagnosed and fixed failures as they came up. Some examples:
+  - Tests that moved the fake clock past the token lifetime needed a fresh login.
+  - Node's built-in `localStorage` hid jsdom's in the frontend tests.
+  - Node on Windows ignores the `TZ` variable, so the time-zone tests needed another way to set the zone.
+- **Documentation.** It wrote and updated most of this README (setup, API, production, validation, accessibility, pagination and testing sections) as each change landed.
 
-**Commit history and co-authorship:** every commit made with AI assistance should end with a blank line and a trailer such as:
+**What I checked before accepting changes**
+- **Evidence before commits.** I required each task to run the backend and frontend suites, the type checks and the production builds before committing. I read the reported results and the commit list before moving on. The final run shows 404 backend and 217 frontend tests passing.
+- **Follow-up questions before closing a task.** Several of these found real gaps that were then fixed:
+  - Whether the compiled server could still fall back to the development JWT secret if `NODE_ENV` was set wrongly.
+  - Whether the bcrypt worker ran on the supported Node.js version, and whether `TRUST_PROXY` could trust spoofed IP headers.
+  - Whether returning the JWT in response bodies still exposed it to the browser.
+  - Whether a booking whose response was lost could be duplicated by closing and reopening the dialog with a new idempotency key.
+- **Ground rules in my prompts:**
+  - Test only on scratch databases, never my real data.
+  - Never put secrets or tokens in logs, URLs, `localStorage`, commits or reports.
+  - No unnecessary dependencies, no unrelated changes.
+  - Never claim a test passed unless it actually ran.
+  - Never push to a remote.
+- **Decisions I kept for myself.** For example, the final security review found a zod advisory whose fix is a major-version upgrade. I chose not to do that upgrade yet and kept it listed as an open item.
 
-```
-Co-authored-by: Claude <noreply@anthropic.com>
-```
+**What I learned**
+- AI output needs evidence, not trust. Twice the assistant had to correct itself:
+  - It first reported that the time-zone tests passed in four zones, then found that Node on Windows had ignored the setting. Once fixed, two real failures showed up.
+  - It ran a formatter that isn't a project dependency, which downloaded it and reformatted a file. It reverted that before committing.
+  Asking for exact commands and outputs, and for "inspect before changing", made mistakes like these visible.
+- Small, focused prompts with explicit constraints worked better than broad ones. A review-only phase before any code changes gave me a clear plan, a shared vocabulary (the TB numbers) and an easy way to track progress.
+- The most useful thing I did was ask "what could still go wrong?" before closing each task. The edge cases found that way, such as duplicate bookings after a lost response or a dev secret slipping into production, are exactly what a quick happy-path test misses.
+- AI made it practical to cover far more ground than I could have alone: security hardening, accessibility audits, regression tests, documentation. Judging what was good enough, and what to defer, stayed my job.
 
-**Chat history:** export this Claude Code session unedited into the `prompts/` folder, as the assessment requires.
+**Commit history and co-authorship:** all 28 commits in this repository were made with AI assistance. Each ends with a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer.
+
+**Chat history:** the `prompts/` folder contains both Claude Code sessions as originally saved (`.jsonl`). The only redactions are my email address, my local username in file paths, generated test passwords and secrets, and one session token.
