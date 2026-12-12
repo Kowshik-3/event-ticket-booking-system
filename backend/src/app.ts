@@ -48,7 +48,7 @@ export function createApp(deps: AppDependencies): Express {
     jwtExpiresIn: deps.jwtExpiresIn ?? '8h',
     bcryptRounds: deps.bcryptRounds ?? 10,
   });
-  const eventService = new EventService(events, clock);
+  const eventService = new EventService(events, clock, bookings, deps.db);
   const bookingService = new BookingService(deps.db, events, bookings, clock);
 
   const logger = deps.logger ?? console;

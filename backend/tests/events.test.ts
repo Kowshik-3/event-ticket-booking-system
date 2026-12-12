@@ -262,21 +262,125 @@ describe('events', () => {
   });
 
   describe('DELETE /api/events/:id', () => {
-    it('deletes the event and its bookings, returning 204 (F9, L22)', async () => {
-      const event = await createEvent(ctx, admin);
-      expect((await book(ctx, customer, event.id, 2)).status).toBe(201);
+    const remove = (session: Session, id: number) =>
+      request(ctx.app).delete(`/api/events/${id}`).set('Authorization', bearer(session));
+    const cancel = (session: Session, bookingId: number) =>
+      request(ctx.app).post(`/api/bookings/${bookingId}/cancel`).set('Authorization', bearer(session));
+    const myBookings = async (session: Session) =>
+      (await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(session))).body as { id: number; status: string }[];
 
-      const res = await request(ctx.app).delete(`/api/events/${event.id}`).set('Authorization', bearer(admin));
+    it('deletes an event without bookings, returning 204 (F9)', async () => {
+      const event = await createEvent(ctx, admin);
+
+      const res = await remove(admin, event.id);
 
       expect(res.status).toBe(204);
       expect((await request(ctx.app).get(`/api/events/${event.id}`).set('Authorization', bearer(admin))).status).toBe(404);
-      const mine = await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(customer));
-      expect(mine.body).toEqual([]);
+    });
+
+    it('refuses to delete an event with a confirmed booking, keeping event, booking and seats (TB-03)', async () => {
+      const event = await createEvent(ctx, admin, { seatsAvailable: 10 });
+      expect((await book(ctx, customer, event.id, 2)).status).toBe(201);
+
+      const res = await remove(admin, event.id);
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error:
+          "This event has 1 booking (1 confirmed), so it can't be deleted. Events with bookings are kept so customers keep their booking records.",
+        bookings: { total: 1, confirmed: 1, cancelled: 0, confirmedTickets: 2 },
+      });
+      expect((await getEvent(ctx, admin, event.id)).seatsAvailable).toBe(8);
+      expect(await myBookings(customer)).toEqual([expect.objectContaining({ eventId: event.id, status: 'confirmed' })]);
+    });
+
+    it('refuses to delete an event whose only bookings are cancelled: they are customer records too', async () => {
+      const event = await createEvent(ctx, admin);
+      const booking = (await book(ctx, customer, event.id, 1)).body as { id: number };
+      expect((await cancel(customer, booking.id)).status).toBe(200);
+
+      const res = await remove(admin, event.id);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/^This event has 1 booking \(1 cancelled\), so it can't be deleted\./);
+      expect(res.body.bookings).toEqual({ total: 1, confirmed: 0, cancelled: 1, confirmedTickets: 0 });
+      expect(await myBookings(customer)).toEqual([expect.objectContaining({ id: booking.id, status: 'cancelled' })]);
+    });
+
+    it('counts confirmed and cancelled bookings from every customer', async () => {
+      const event = await createEvent(ctx, admin, { seatsAvailable: 20 });
+      const other = await registerUser(ctx.app);
+      await book(ctx, customer, event.id, 3);
+      await book(ctx, other, event.id, 4);
+      const toCancel = (await book(ctx, other, event.id, 1)).body as { id: number };
+      await cancel(other, toCancel.id);
+
+      const res = await remove(admin, event.id);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/^This event has 3 bookings \(2 confirmed, 1 cancelled\)/);
+      expect(res.body.bookings).toEqual({ total: 3, confirmed: 2, cancelled: 1, confirmedTickets: 7 });
+    });
+
+    it('keeps refusing after the event has started', async () => {
+      const event = await createEvent(ctx, admin, { startsAt: ctx.clock.inDays(0.1) });
+      await book(ctx, customer, event.id, 1);
+      ctx.clock.advance(3 * 60 * 60 * 1000);
+
+      expect((await remove(admin, event.id)).status).toBe(409);
+    });
+
+    it('does not let customers delete events, with or without bookings (403)', async () => {
+      const empty = await createEvent(ctx, admin, { code: 'EMPTY-1' });
+      const booked = await createEvent(ctx, admin, { code: 'BOOKED-1' });
+      await book(ctx, customer, booked.id, 1);
+
+      for (const event of [empty, booked]) {
+        const res = await remove(customer, event.id);
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual({ error: 'Only admins can do that' });
+        expect((await request(ctx.app).get(`/api/events/${event.id}`).set('Authorization', bearer(admin))).status).toBe(200);
+      }
+    });
+
+    it('requires a login to delete (401), leaving the event in place', async () => {
+      const event = await createEvent(ctx, admin);
+      const res = await request(ctx.app).delete(`/api/events/${event.id}`);
+      expect(res.status).toBe(401);
+      expect((await request(ctx.app).get(`/api/events/${event.id}`).set('Authorization', bearer(admin))).status).toBe(200);
     });
 
     it('returns 404 for an unknown event', async () => {
       const res = await request(ctx.app).delete('/api/events/999').set('Authorization', bearer(admin));
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('GET /api/events/:id/booking-summary', () => {
+    const summary = (session: Session, id: number | string) =>
+      request(ctx.app).get(`/api/events/${id}/booking-summary`).set('Authorization', bearer(session));
+
+    it('returns zero counts for an event without bookings', async () => {
+      const event = await createEvent(ctx, admin);
+      const res = await summary(admin, event.id);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ total: 0, confirmed: 0, cancelled: 0, confirmedTickets: 0 });
+    });
+
+    it('counts confirmed and cancelled bookings for the admin', async () => {
+      const event = await createEvent(ctx, admin, { seatsAvailable: 10 });
+      await book(ctx, customer, event.id, 2);
+      const cancelled = (await book(ctx, customer, event.id, 3)).body as { id: number };
+      await request(ctx.app).post(`/api/bookings/${cancelled.id}/cancel`).set('Authorization', bearer(customer));
+
+      expect((await summary(admin, event.id)).body).toEqual({ total: 2, confirmed: 1, cancelled: 1, confirmedTickets: 2 });
+    });
+
+    it('is for admins only, 404s for unknown events and 400s for bad ids', async () => {
+      const event = await createEvent(ctx, admin);
+      expect((await summary(customer, event.id)).status).toBe(403);
+      expect((await summary(admin, 999)).status).toBe(404);
+      expect((await summary(admin, 'abc')).status).toBe(400);
     });
   });
 

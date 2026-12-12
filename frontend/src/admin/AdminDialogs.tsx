@@ -1,6 +1,8 @@
-import { useState, type FormEvent } from 'react';
-import { errorMessage } from '../api/client';
-import type { TicketEvent } from '../api/types';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ApiError, errorMessage } from '../api/client';
+import { api } from '../api/endpoints';
+import type { BookingSummary, TicketEvent } from '../api/types';
+import { pluralize } from '../lib/format';
 import { Dialog } from '../components/Dialog';
 import { Alert, Field } from '../components/ui';
 
@@ -67,7 +69,20 @@ export function AddSeatsDialog({
   );
 }
 
-/** Delete confirmation, warning that the event's bookings go too. */
+/** "Booking"/"bookings" with the confirmed / cancelled breakdown, e.g. "3 bookings (2 confirmed, 1 cancelled)". */
+export function describeBookings(summary: BookingSummary): string {
+  const parts = [
+    summary.confirmed ? `${summary.confirmed} confirmed` : '',
+    summary.cancelled ? `${summary.cancelled} cancelled` : '',
+  ].filter(Boolean);
+  return `${pluralize(summary.total, 'booking')} (${parts.join(', ')})`;
+}
+
+/**
+ * Delete confirmation. First checks the event's bookings: an event with any booking
+ * (confirmed or cancelled) can't be deleted, so customers keep their records, and the
+ * dialog explains why instead of offering the delete. The API enforces the same rule.
+ */
 export function DeleteEventDialog({
   event,
   onClose,
@@ -77,8 +92,21 @@ export function DeleteEventDialog({
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
+  const [summary, setSummary] = useState<BookingSummary | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .bookingSummary(event.id)
+      .then((result) => active && setSummary(result))
+      .catch((err) => active && setCheckError(errorMessage(err, 'Could not check this event’s bookings')));
+    return () => {
+      active = false;
+    };
+  }, [event.id]);
 
   async function confirm() {
     setSubmitting(true);
@@ -88,25 +116,74 @@ export function DeleteEventDialog({
     } catch (err) {
       setError(errorMessage(err, 'Could not delete the event'));
       setSubmitting(false);
+      // Someone booked in the meantime: refresh the counts so the dialog explains it.
+      if (err instanceof ApiError && err.status === 409) {
+        api.bookingSummary(event.id).then(setSummary, () => {});
+      }
     }
+  }
+
+  const blocked = summary !== null && summary.total > 0;
+  const checking = summary === null && checkError === null;
+  const eventLabel = (
+    <>
+      <span className="font-semibold">{event.name}</span> (<span className="font-mono">{event.code}</span>)
+    </>
+  );
+
+  if (blocked) {
+    return (
+      <Dialog title="This event can't be deleted" onClose={onClose}>
+        <div className="flex flex-col gap-4">
+          <p className="text-sm">
+            {eventLabel} has <span className="font-semibold">{describeBookings(summary)}</span>.
+          </p>
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Events with bookings are kept so customers don't lose their booking records. Cancelled bookings count too,
+            because they still appear in customers' booking history.
+          </p>
+          {summary.confirmedTickets > 0 && (
+            <p className="text-sm text-muted">
+              {pluralize(summary.confirmedTickets, 'ticket')} {summary.confirmedTickets === 1 ? 'is' : 'are'} currently
+              booked.
+            </p>
+          )}
+          <div className="flex justify-end">
+            <button type="button" className="btn-secondary" onClick={onClose}>
+              Got it
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    );
   }
 
   return (
     <Dialog title="Delete event?" onClose={onClose}>
       <div className="flex flex-col gap-4">
-        <p className="text-sm">
-          This permanently deletes <span className="font-semibold">{event.name}</span> (
-          <span className="font-mono">{event.code}</span>).
-        </p>
-        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Every booking for this event is removed too. This can't be undone.
-        </p>
+        <p className="text-sm">This permanently deletes {eventLabel}.</p>
+        {checking ? (
+          <p className="text-sm text-muted" role="status">
+            Checking for bookings…
+          </p>
+        ) : checkError ? (
+          <Alert>{checkError}. You can still try: events with bookings can't be deleted.</Alert>
+        ) : (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            It has no bookings. This can't be undone.
+          </p>
+        )}
         {error && <Alert>{error}</Alert>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose} disabled={submitting}>
             Keep it
           </button>
-          <button type="button" className="btn-danger" onClick={() => void confirm()} disabled={submitting}>
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={() => void confirm()}
+            disabled={submitting || checking}
+          >
             {submitting ? 'Deleting…' : 'Delete event'}
           </button>
         </div>

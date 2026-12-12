@@ -2,6 +2,7 @@ import { apiRequest } from './client';
 import type {
   AuthResponse,
   Booking,
+  BookingSummary,
   EventDetailsInput,
   EventInput,
   SearchParams,
@@ -32,6 +33,8 @@ export const api = {
   updateEvent: (id: number, body: EventDetailsInput) => apiRequest<TicketEvent>('PUT', `/events/${id}`, body),
 
   deleteEvent: (id: number) => apiRequest<void>('DELETE', `/events/${id}`),
+
+  bookingSummary: (id: number) => apiRequest<BookingSummary>('GET', `/events/${id}/booking-summary`),
 
   bookEvent: (id: number, tickets: number) => apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }),
 

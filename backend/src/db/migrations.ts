@@ -28,6 +28,22 @@ export const MIGRATIONS: readonly Migration[] = [
     // tables already present) adopt version 1 without any change to their data.
     up: (db) => db.exec(SCHEMA_SQL),
   },
+  {
+    version: 2,
+    name: 'keep bookings: block deleting events that have bookings',
+    // bookings.event_id is ON DELETE CASCADE (migration 1). This trigger runs before that
+    // cascade and aborts the delete, so no code path can erase customers' bookings by
+    // deleting their event. (A trigger avoids rebuilding the bookings table.)
+    up: (db) =>
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS events_keep_bookings
+        BEFORE DELETE ON events
+        WHEN EXISTS (SELECT 1 FROM bookings WHERE event_id = OLD.id)
+        BEGIN
+          SELECT RAISE(ABORT, 'event has bookings');
+        END;
+      `),
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;

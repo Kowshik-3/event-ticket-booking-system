@@ -82,14 +82,15 @@ describe('database migrations (PRAGMA user_version)', () => {
   });
 
   describe('with future migrations', () => {
-    const baseline = MIGRATIONS[0]!;
+    // Numbered after the real ones, so these tests keep working as migrations are added.
+    const N = LATEST_SCHEMA_VERSION;
     const addNotes: Migration = {
-      version: 2,
+      version: N + 1,
       name: 'add events.notes',
       up: (db) => db.exec("ALTER TABLE events ADD COLUMN notes TEXT NOT NULL DEFAULT ''"),
     };
     const addIndex: Migration = {
-      version: 3,
+      version: N + 2,
       name: 'index events by venue',
       up: (db) => db.exec('CREATE INDEX idx_events_venue ON events (venue)'),
     };
@@ -98,18 +99,32 @@ describe('database migrations (PRAGMA user_version)', () => {
       createLegacyDatabase(path);
       const db = openDatabase(path);
 
-      expect(runMigrations(db, [baseline, addNotes])).toEqual({ from: 1, to: 2, applied: ['2: add events.notes'] });
+      expect(runMigrations(db, [...MIGRATIONS, addNotes])).toEqual({ from: N, to: N + 1, applied: [`${N + 1}: add events.notes`] });
       expect(db.prepare('SELECT code, notes FROM events').get()).toEqual({ code: 'ROCK-1', notes: '' });
 
-      expect(runMigrations(db, [baseline, addNotes, addIndex])).toEqual({ from: 2, to: 3, applied: ['3: index events by venue'] });
-      expect(runMigrations(db, [baseline, addNotes, addIndex]).applied).toEqual([]);
+      expect(runMigrations(db, [...MIGRATIONS, addNotes, addIndex])).toEqual({
+        from: N + 1,
+        to: N + 2,
+        applied: [`${N + 2}: index events by venue`],
+      });
+      expect(runMigrations(db, [...MIGRATIONS, addNotes, addIndex]).applied).toEqual([]);
+      db.close();
+    });
+
+    it('applies every pending migration in one run, from a legacy database', () => {
+      createLegacyDatabase(path);
+      const db = new Database(path);
+      const result = runMigrations(db, [...MIGRATIONS, addNotes]);
+      expect(result.from).toBe(0);
+      expect(result.to).toBe(N + 1);
+      expect(result.applied.map((name) => Number(name.split(':')[0]))).toEqual(Array.from({ length: N + 1 }, (_, i) => i + 1));
       db.close();
     });
 
     it('rolls back a failing migration completely, keeping earlier ones', () => {
       const db = openDatabase(path);
       const broken: Migration = {
-        version: 3,
+        version: N + 2,
         name: 'half-finished change',
         up: (d) => {
           d.exec('CREATE TABLE half_done (id INTEGER)');
@@ -117,8 +132,8 @@ describe('database migrations (PRAGMA user_version)', () => {
         },
       };
 
-      expect(() => runMigrations(db, [baseline, addNotes, broken])).toThrow('boom');
-      expect(schemaVersion(db)).toBe(2);
+      expect(() => runMigrations(db, [...MIGRATIONS, addNotes, broken])).toThrow('boom');
+      expect(schemaVersion(db)).toBe(N + 1);
       expect(tables(db)).not.toContain('half_done');
       expect(db.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('events') WHERE name = 'notes'").get()).toEqual({ n: 1 });
       db.close();
@@ -126,8 +141,27 @@ describe('database migrations (PRAGMA user_version)', () => {
 
     it('rejects migrations that are not numbered 1, 2, 3, …', () => {
       const db = openDatabase(path);
-      expect(() => runMigrations(db, [baseline, addIndex])).toThrow('numbered 1, 2, 3');
-      expect(schemaVersion(db)).toBe(1);
+      expect(() => runMigrations(db, [...MIGRATIONS, addIndex])).toThrow('numbered 1, 2, 3');
+      expect(schemaVersion(db)).toBe(N);
+      db.close();
+    });
+  });
+
+  describe('migration 2: events with bookings cannot be deleted', () => {
+    it('blocks deleting an event with bookings at the database level, keeping the bookings', () => {
+      createLegacyDatabase(path);
+      const db = openDatabase(path);
+      expect(() => db.prepare('DELETE FROM events WHERE id = 1').run()).toThrow('event has bookings');
+      expect(db.prepare('SELECT COUNT(*) AS n FROM bookings').get()).toEqual({ n: 1 });
+      expect(db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 1 });
+      db.close();
+    });
+
+    it('still allows deleting an event without bookings', () => {
+      createLegacyDatabase(path);
+      const db = openDatabase(path);
+      db.prepare('DELETE FROM bookings').run();
+      expect(db.prepare('DELETE FROM events WHERE id = 1').run().changes).toBe(1);
       db.close();
     });
   });

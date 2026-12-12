@@ -130,6 +130,7 @@ describe('auth', () => {
       ['post', '/api/events'],
       ['put', '/api/events/1'],
       ['delete', '/api/events/1'],
+      ['get', '/api/events/1/booking-summary'],
       ['post', '/api/events/1/book'],
       ['post', '/api/events/1/add-seats'],
       ['get', '/api/bookings/me'],
@@ -185,6 +186,7 @@ describe('auth', () => {
       ['put', '/api/events/1'],
       ['delete', '/api/events/1'],
       ['post', '/api/events/1/add-seats'],
+      ['get', '/api/events/1/booking-summary'],
     ] as const)('%s %s returns 403 for a customer (AC5)', async (method, path) => {
       const customer = await registerUser(ctx.app);
       const res = await request(ctx.app)[method](path).set('Authorization', bearer(customer)).send({});

@@ -35,6 +35,10 @@ export function eventRoutes(events: EventService, bookings: BookingService): Rou
     res.json(presentEvent(events.update(id, patch)));
   });
 
+  router.get('/:id/booking-summary', requireAdmin, (req, res) => {
+    res.json(events.bookingSummary(parseId(req.params.id)));
+  });
+
   router.delete('/:id', requireAdmin, (req, res) => {
     events.delete(parseId(req.params.id));
     res.status(204).end();

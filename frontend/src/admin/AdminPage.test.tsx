@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
 import { api } from '../api/endpoints';
 import { admin, daysFromNow, makeEvent, renderWithProviders } from '../test/utils';
 import { AdminPage } from './AdminPage';
@@ -12,6 +13,7 @@ vi.mock('../api/endpoints', () => ({
     createEvent: vi.fn(),
     updateEvent: vi.fn(),
     deleteEvent: vi.fn(),
+    bookingSummary: vi.fn(),
     addSeats: vi.fn(),
   },
 }));
@@ -58,22 +60,92 @@ describe('AdminPage', () => {
     expect(await screen.findByText('Added 50 seats to Tughlaq. 50 now available.')).toBeInTheDocument();
   });
 
-  it('deletes only after confirmation and warns about bookings', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.deleteEvent).mockResolvedValue(undefined);
-    renderWithProviders(<AdminPage />, { user: admin });
+  describe('deleting an event', () => {
+    const noBookings = { total: 0, confirmed: 0, cancelled: 0, confirmedTickets: 0 };
 
-    await user.click(await screen.findByRole('button', { name: 'Delete Monsoon Jazz Evening' }));
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('Every booking for this event is removed too.');
-    expect(api.deleteEvent).not.toHaveBeenCalled();
+    async function openDelete() {
+      const user = userEvent.setup();
+      renderWithProviders(<AdminPage />, { user: admin });
+      await user.click(await screen.findByRole('button', { name: 'Delete Monsoon Jazz Evening' }));
+      return { user, dialog: screen.getByRole('dialog') };
+    }
 
-    vi.mocked(api.listEvents).mockResolvedValue([tughlaq]);
-    await user.click(within(dialog).getByRole('button', { name: 'Delete event' }));
+    it('deletes an event without bookings only after confirmation', async () => {
+      vi.mocked(api.bookingSummary).mockResolvedValue(noBookings);
+      vi.mocked(api.deleteEvent).mockResolvedValue(undefined);
+      const { user, dialog } = await openDelete();
 
-    expect(api.deleteEvent).toHaveBeenCalledWith(1);
-    expect(await screen.findByText('Deleted Monsoon Jazz Evening.')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(api.bookingSummary).toHaveBeenCalledWith(1);
+      expect(await within(dialog).findByText("It has no bookings. This can't be undone.")).toBeInTheDocument();
+      expect(api.deleteEvent).not.toHaveBeenCalled();
+
+      vi.mocked(api.listEvents).mockResolvedValue([tughlaq]);
+      await user.click(within(dialog).getByRole('button', { name: 'Delete event' }));
+
+      expect(api.deleteEvent).toHaveBeenCalledWith(1);
+      expect(await screen.findByText('Deleted Monsoon Jazz Evening.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('does not offer Delete until the booking check has finished', async () => {
+      vi.mocked(api.bookingSummary).mockReturnValue(new Promise(() => {}));
+      const { dialog } = await openDelete();
+
+      expect(within(dialog).getByText('Checking for bookings…')).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Delete event' })).toBeDisabled();
+    });
+
+    it('explains why an event with bookings cannot be deleted, with the counts', async () => {
+      vi.mocked(api.bookingSummary).mockResolvedValue({ total: 3, confirmed: 2, cancelled: 1, confirmedTickets: 5 });
+      const { user } = await openDelete();
+
+      const dialog = await screen.findByRole('dialog', { name: "This event can't be deleted" });
+      expect(dialog).toHaveTextContent('Monsoon Jazz Evening (MONSOON-JAZZ) has 3 bookings (2 confirmed, 1 cancelled).');
+      expect(dialog).toHaveTextContent("Events with bookings are kept so customers don't lose their booking records.");
+      expect(dialog).toHaveTextContent('5 tickets are currently booked.');
+      expect(within(dialog).queryByRole('button', { name: 'Delete event' })).not.toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole('button', { name: 'Got it' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(api.deleteEvent).not.toHaveBeenCalled();
+    });
+
+    it('treats cancelled bookings as records that block deletion', async () => {
+      vi.mocked(api.bookingSummary).mockResolvedValue({ total: 1, confirmed: 0, cancelled: 1, confirmedTickets: 0 });
+      await openDelete();
+
+      const dialog = await screen.findByRole('dialog', { name: "This event can't be deleted" });
+      expect(dialog).toHaveTextContent('has 1 booking (1 cancelled).');
+      expect(dialog).toHaveTextContent('Cancelled bookings count too');
+      expect(dialog).not.toHaveTextContent('currently booked');
+    });
+
+    it('switches to the explanation when someone books while the dialog is open', async () => {
+      vi.mocked(api.bookingSummary)
+        .mockResolvedValueOnce(noBookings)
+        .mockResolvedValueOnce({ total: 1, confirmed: 1, cancelled: 0, confirmedTickets: 2 });
+      vi.mocked(api.deleteEvent).mockRejectedValue(
+        new ApiError(409, "This event has 1 booking (1 confirmed), so it can't be deleted."),
+      );
+      const { user, dialog } = await openDelete();
+      await within(dialog).findByText("It has no bookings. This can't be undone.");
+
+      await user.click(within(dialog).getByRole('button', { name: 'Delete event' }));
+
+      const blocked = await screen.findByRole('dialog', { name: "This event can't be deleted" });
+      expect(blocked).toHaveTextContent('has 1 booking (1 confirmed).');
+      expect(screen.queryByText('Deleted Monsoon Jazz Evening.')).not.toBeInTheDocument();
+    });
+
+    it('still lets the admin try when the booking check fails (the API enforces the rule)', async () => {
+      vi.mocked(api.bookingSummary).mockRejectedValue(new ApiError(0, 'Could not reach the server.'));
+      vi.mocked(api.deleteEvent).mockResolvedValue(undefined);
+      const { user, dialog } = await openDelete();
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent("Could not reach the server.. You can still try: events with bookings can't be deleted.");
+      await user.click(within(dialog).getByRole('button', { name: 'Delete event' }));
+      expect(api.deleteEvent).toHaveBeenCalledWith(1);
+    });
   });
 
   it('opens the edit form prefilled and saves changes', async () => {

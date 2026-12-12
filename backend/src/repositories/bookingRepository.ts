@@ -55,6 +55,15 @@ const SELECT_WITH_EVENT = `
   FROM bookings b
   JOIN events e ON e.id = b.event_id`;
 
+/** Booking counts for one event. Cancelled bookings are still customer records. */
+export interface BookingSummary {
+  total: number;
+  confirmed: number;
+  cancelled: number;
+  /** Tickets held by confirmed bookings. */
+  confirmedTickets: number;
+}
+
 export interface NewBooking {
   userId: number;
   eventId: number;
@@ -96,6 +105,20 @@ export class BookingRepository {
       .prepare(`${SELECT_WITH_EVENT} WHERE b.user_id = ? ORDER BY b.booked_at DESC, b.id DESC`)
       .all(userId) as BookingWithEventRow[];
     return rows.map(toBookingWithEvent);
+  }
+
+  /** How many bookings (of each status) reference the event. */
+  summaryForEvent(eventId: number): BookingSummary {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(status = 'confirmed'), 0) AS confirmed,
+                COALESCE(SUM(status = 'cancelled'), 0) AS cancelled,
+                COALESCE(SUM(CASE WHEN status = 'confirmed' THEN tickets ELSE 0 END), 0) AS confirmedTickets
+         FROM bookings WHERE event_id = ?`,
+      )
+      .get(eventId) as BookingSummary;
+    return row;
   }
 
   /**

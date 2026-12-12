@@ -5,12 +5,16 @@ export interface FieldError {
   message: string;
 }
 
-/** An error that maps directly to an HTTP response: `{ error, details? }`. */
+/**
+ * An error that maps directly to an HTTP response: `{ error, details?, ...extra }`.
+ * `extra` carries machine-readable context, e.g. the booking counts that block a delete.
+ */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly details?: FieldError[],
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'HttpError';
@@ -21,7 +25,8 @@ export const badRequest = (message: string, details?: FieldError[]) => new HttpE
 export const unauthorized = (message: string) => new HttpError(401, message);
 export const forbidden = (message: string) => new HttpError(403, message);
 export const notFound = (message: string) => new HttpError(404, message);
-export const conflict = (message: string, details?: FieldError[]) => new HttpError(409, message, details);
+export const conflict = (message: string, details?: FieldError[], extra?: Record<string, unknown>) =>
+  new HttpError(409, message, details, extra);
 
 /** 400 built from field errors, e.g. "Invalid request - tickets: must be at least 1". */
 export function validationError(details: FieldError[]): HttpError {
@@ -49,7 +54,11 @@ export interface ErrorLogger {
 export function errorHandler(logger: ErrorLogger = console): ErrorRequestHandler {
   return (error, req, res, _next) => {
     if (error instanceof HttpError) {
-      res.status(error.status).json(error.details ? { error: error.message, details: error.details } : { error: error.message });
+      res.status(error.status).json({
+        ...error.extra,
+        error: error.message,
+        ...(error.details ? { details: error.details } : {}),
+      });
       return;
     }
 

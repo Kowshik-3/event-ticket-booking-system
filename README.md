@@ -1,6 +1,6 @@
 # Ticketbooth: Event Ticket Booking System
 
-Ticketbooth is a full-stack event ticket booking app built for the Incubyte TDD kata. Customers register, browse upcoming events (concerts, conferences, sports, theatre, comedy, workshops), search and filter them, book 1–10 tickets, and cancel bookings before the event starts. Admins run the box office: they create, edit and delete events and add seats.
+Ticketbooth is a full-stack event ticket booking app built for the Incubyte TDD kata. Customers register, browse upcoming events (concerts, conferences, sports, theatre, comedy, workshops), search and filter them, book 1–10 tickets, and cancel bookings before the event starts. Admins run the box office: they create, edit and delete events (only events with no bookings, so customers never lose their records) and add seats.
 
 - **Backend:** Node.js + TypeScript, Express 5, SQLite in a file (better-sqlite3), zod validation, bcrypt password hashes, JWT auth.
 - **Frontend:** React 19 + TypeScript single-page app, Tailwind CSS v4, React Router, built with Vite.
@@ -40,7 +40,7 @@ Primary journey: **log in → find an event → choose tickets → booking confi
 
 **Admins** (same login screen)
 - "Manage events" table with an *Include past events* toggle.
-- Create, edit (partial update; seat counts can't be edited here) and delete events. Delete asks for confirmation and warns that the event's bookings go too.
+- Create, edit (partial update; seat counts can't be edited here) and delete events. Delete first checks the event's bookings: an event with any booking, confirmed or cancelled, can't be deleted, and the dialog says how many bookings it has. An event with no bookings is deleted after confirmation.
 - "+ Seats" adds seats, which is also how a sold-out event is reopened.
 
 **Business rules enforced by the API**
@@ -209,7 +209,7 @@ The server writes **one JSON line per request** to stdout, ready for any log col
 
 ```powershell
 cd backend
-npm test            # 201 tests
+npm test            # 216 tests
 npm run coverage    # tests + coverage report (backend/coverage/index.html)
 npm run typecheck
 npm run build       # type-check + compile to backend/dist
@@ -217,7 +217,7 @@ npm run build       # type-check + compile to backend/dist
 
 ```powershell
 cd frontend
-npm test            # 56 tests
+npm test            # 61 tests
 npm run coverage    # frontend/coverage/index.html
 npm run build       # type-check + production build
 ```
@@ -226,8 +226,8 @@ npm run build       # type-check + production build
 
 | Suite | Files | Tests | Line coverage |
 |---|---|---|---|
-| Backend | 11 | 201 passed | see report |
-| Frontend | 9 | 56 passed | 94.9 % |
+| Backend | 11 | 216 passed | see report |
+| Frontend | 9 | 61 passed | see report |
 
 Backend tests run the real Express app against a **real SQLite file** in a temp folder (one per test), with an injectable fake clock so tests can move time past an event's start. They cover every acceptance criterion in the spec, including the race scenario (three buyers, 5 seats, 2 each → exactly two succeed), rollback when storing a booking fails, and persistence across closing and reopening the database.
 
@@ -235,10 +235,10 @@ Backend tests run the real Express app against a **real SQLite file** in a temp 
 |---|---|
 | `health.test.ts` | Health check, including 503 when the database is closed or the schema is missing |
 | `requestLogging.test.ts` | Request IDs (generated, reused, unsafe ones replaced), log entry shape and levels, no secrets in logs, 5xx correlation, CORS exposure |
-| `migrations.test.ts` | New and pre-migration databases, data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
+| `migrations.test.ts` | New and pre-migration databases, migration 2 (database blocks deleting events with bookings), data preserved, repeat runs, ordered future migrations, rollback of a failing migration, refusing newer databases |
 | `backup.test.ts` | Online backup (consistent, self-contained, integrity-checked, no overwrite), restore into new and existing files with a safety copy, upgrading old backups, refusing unusable backups |
 | `auth.test.ts` | Register, login, JWT claims, 401/403 on every protected route, expired, forged and deleted-user tokens, role taken from the database |
-| `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete with cascade, add seats |
+| `events.test.ts` | Create, validation, unique codes, upcoming list, get, partial update, delete (allowed without bookings; 409 with counts when confirmed or cancelled bookings exist; 401/403), booking summary, add seats |
 | `search.test.ts` | Every filter, AND combination, literal `%`/`_`, include past, range validation |
 | `bookings.test.ts` | Booking rules, frozen price, paise totals, sold out, already started, concurrency, rollback |
 | `myBookings.test.ts` | My bookings order and summary, cancellation rules, double cancel, ownership |
@@ -283,7 +283,8 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>`. Erro
 | GET | `/api/events/:id` | logged in | One event |
 | POST | `/api/events` | admin | Create → 201 |
 | PUT | `/api/events/:id` | admin | Partial update of details (not seats) |
-| DELETE | `/api/events/:id` | admin | Delete event and its bookings → 204 |
+| DELETE | `/api/events/:id` | admin | Delete an event with no bookings → 204. Any booking (confirmed or cancelled) → 409 `{ error, bookings: { total, confirmed, cancelled, confirmedTickets } }` |
+| GET | `/api/events/:id/booking-summary` | admin | Booking counts for an event: `{ total, confirmed, cancelled, confirmedTickets }` |
 | POST | `/api/events/:id/book` | logged in | `{ "tickets": 2 }` → 201 booking |
 | POST | `/api/events/:id/add-seats` | admin | `{ "seats": 50 }` → updated event |
 | GET | `/api/bookings/me` | logged in | Caller's bookings, newest first, with event summary |

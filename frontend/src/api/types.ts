@@ -51,6 +51,14 @@ export interface Booking {
   event: EventSummary;
 }
 
+/** How many bookings reference an event (admin only). Cancelled bookings still count. */
+export interface BookingSummary {
+  total: number;
+  confirmed: number;
+  cancelled: number;
+  confirmedTickets: number;
+}
+
 /** Body for creating an event. */
 export interface EventInput {
   code: string;
