@@ -1,0 +1,64 @@
+import cors from 'cors';
+import express, { type Express } from 'express';
+import type { DB } from './db/connection';
+import { systemClock, type Clock } from './domain/clock';
+import { requireAuth } from './http/auth';
+import { errorHandler, notFoundHandler, type ErrorLogger } from './http/errors';
+import { BookingRepository } from './repositories/bookingRepository';
+import { EventRepository } from './repositories/eventRepository';
+import { UserRepository } from './repositories/userRepository';
+import { authRoutes } from './routes/authRoutes';
+import { bookingRoutes } from './routes/bookingRoutes';
+import { eventRoutes } from './routes/eventRoutes';
+import { AuthService } from './services/authService';
+import { BookingService } from './services/bookingService';
+import { EventService } from './services/eventService';
+
+export interface AppDependencies {
+  db: DB;
+  jwtSecret: string;
+  jwtExpiresIn?: string;
+  clientOrigin?: string;
+  clock?: Clock;
+  /** bcrypt cost factor. 10 by default; tests lower it to stay fast. */
+  bcryptRounds?: number;
+  logger?: ErrorLogger;
+}
+
+/**
+ * Builds the Express app from its dependencies. No globals: every test gets its own
+ * database file and clock.
+ */
+export function createApp(deps: AppDependencies): Express {
+  const clock = deps.clock ?? systemClock;
+
+  const users = new UserRepository(deps.db);
+  const events = new EventRepository(deps.db);
+  const bookings = new BookingRepository(deps.db);
+
+  const authService = new AuthService(users, clock, {
+    jwtSecret: deps.jwtSecret,
+    jwtExpiresIn: deps.jwtExpiresIn ?? '8h',
+    bcryptRounds: deps.bcryptRounds ?? 10,
+  });
+  const eventService = new EventService(events, clock);
+  const bookingService = new BookingService(deps.db, events, bookings, clock);
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(cors({ origin: deps.clientOrigin ?? 'http://localhost:5173' }));
+  app.use(express.json({ limit: '100kb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  const authenticated = requireAuth(authService);
+  app.use('/api/auth', authRoutes(authService));
+  app.use('/api/events', authenticated, eventRoutes(eventService, bookingService));
+  app.use('/api/bookings', authenticated, bookingRoutes(bookingService));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler(deps.logger));
+  return app;
+}

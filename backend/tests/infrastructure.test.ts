@@ -1,0 +1,121 @@
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config';
+import { hasAtMostTwoDecimals, paiseToRupees, rupeesToPaise } from '../src/domain/money';
+import { escapeLike } from '../src/repositories/eventRepository';
+import { SAMPLE_EVENTS, seedDatabase } from '../src/scripts/seedData';
+import { bearer, book, createAdmin, createEvent, createTestContext, registerUser, type TestContext } from './helpers';
+
+describe('infrastructure', () => {
+  let ctx: TestContext;
+  beforeEach(() => {
+    ctx = createTestContext();
+  });
+  afterEach(() => ctx.close());
+
+  describe('persistence', () => {
+    it('keeps data written through the API after the database is closed and reopened (AC18)', async () => {
+      const admin = await createAdmin(ctx);
+      const customer = await registerUser(ctx.app, { email: 'persist@example.com', password: 'correct-horse' });
+      const event = await createEvent(ctx, admin, { code: 'KEEP-ME', seatsAvailable: 10 });
+      await book(ctx, customer, event.id, 4);
+
+      ctx.reopen();
+
+      const login = await request(ctx.app)
+        .post('/api/auth/login')
+        .send({ email: 'persist@example.com', password: 'correct-horse' });
+      expect(login.status).toBe(200);
+      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(login.body.token));
+      expect(events.body).toEqual([expect.objectContaining({ code: 'KEEP-ME', seatsAvailable: 6 })]);
+      const mine = await request(ctx.app).get('/api/bookings/me').set('Authorization', bearer(login.body.token));
+      expect(mine.body).toHaveLength(1);
+    });
+
+    it('enforces non-negative seats at the database level', () => {
+      expect(() =>
+        ctx.db
+          .prepare(
+            `INSERT INTO events (code, name, venue, category, starts_at, price_cents, seats_available, created_at, updated_at)
+             VALUES ('NEG', 'n', 'v', 'concert', '2030-02-01T00:00:00.000Z', 0, -1, 'x', 'x')`,
+          )
+          .run(),
+      ).toThrow(/CHECK/);
+    });
+  });
+
+  describe('HTTP edge cases', () => {
+    it('returns 404 with the method and path for an unknown route (E24)', async () => {
+      const res = await request(ctx.app).get('/api/nope');
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: 'No route for GET /api/nope' });
+    });
+
+    it('allows only the configured CORS origin', async () => {
+      const res = await request(ctx.app).get('/api/health').set('Origin', 'http://localhost:5173');
+      expect(res.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+    });
+
+    it('does not advertise Express', async () => {
+      const res = await request(ctx.app).get('/api/health');
+      expect(res.headers['x-powered-by']).toBeUndefined();
+    });
+  });
+
+  describe('seed', () => {
+    it('creates one admin and the seven sample events, and is safe to run twice (F14)', async () => {
+      const admin = { email: 'Admin@Example.com', password: 'seed-password', name: 'Box Office' };
+
+      const first = seedDatabase(ctx.db, ctx.clock, admin, 4);
+      const second = seedDatabase(ctx.db, ctx.clock, admin, 4);
+
+      expect(first.adminCreated).toBe(true);
+      expect(first.eventsCreated).toHaveLength(7);
+      expect(second.adminCreated).toBe(false);
+      expect(second.eventsCreated).toEqual([]);
+      expect(second.eventsSkipped).toHaveLength(7);
+
+      const login = await request(ctx.app)
+        .post('/api/auth/login')
+        .send({ email: 'admin@example.com', password: 'seed-password' });
+      expect(login.body.user.role).toBe('admin');
+
+      const events = await request(ctx.app).get('/api/events').set('Authorization', bearer(login.body.token));
+      expect(events.body.map((e: { code: string }) => e.code)).toEqual(SAMPLE_EVENTS.map((e) => e.code));
+      expect(events.body.find((e: { code: string }) => e.code === 'TUGHLAQ').seatsAvailable).toBe(0);
+    });
+  });
+
+  describe('config', () => {
+    it('requires JWT_SECRET in production', () => {
+      expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow('JWT_SECRET must be set');
+    });
+
+    it('applies documented defaults', () => {
+      expect(loadConfig({})).toMatchObject({
+        port: 4000,
+        dbPath: './data/ticketbooth.db',
+        jwtExpiresIn: '8h',
+        clientOrigin: 'http://localhost:5173',
+      });
+    });
+
+    it('rejects an invalid port', () => {
+      expect(() => loadConfig({ PORT: 'abc' })).toThrow('PORT');
+    });
+  });
+
+  describe('helpers', () => {
+    it('converts money without floating-point error', () => {
+      expect(rupeesToPaise(1499.5)).toBe(149950);
+      expect(rupeesToPaise(0.29)).toBe(29);
+      expect(paiseToRupees(449850)).toBe(4498.5);
+      expect(hasAtMostTwoDecimals(10.12)).toBe(true);
+      expect(hasAtMostTwoDecimals(10.123)).toBe(false);
+    });
+
+    it('escapes LIKE wildcards', () => {
+      expect(escapeLike('50%_off\\')).toBe('50\\%\\_off\\\\');
+    });
+  });
+});

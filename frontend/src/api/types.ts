@@ -1,0 +1,79 @@
+/** Shapes returned by the Ticketbooth API. */
+
+export const CATEGORIES = ['concert', 'conference', 'sports', 'theatre', 'comedy', 'workshop'] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: 'user' | 'admin';
+}
+
+export interface AuthResponse {
+  token: string;
+  user: User;
+}
+
+export interface TicketEvent {
+  id: number;
+  code: string;
+  name: string;
+  venue: string;
+  category: Category;
+  description: string;
+  startsAt: string;
+  price: number;
+  seatsAvailable: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventSummary {
+  id: number;
+  code: string;
+  name: string;
+  venue: string;
+  category: Category;
+  startsAt: string;
+}
+
+export interface Booking {
+  id: number;
+  userId: number;
+  eventId: number;
+  tickets: number;
+  unitPrice: number;
+  totalPrice: number;
+  status: 'confirmed' | 'cancelled';
+  bookedAt: string;
+  cancelledAt: string | null;
+  event: EventSummary;
+}
+
+/** Body for creating an event. */
+export interface EventInput {
+  code: string;
+  name: string;
+  venue: string;
+  category: Category;
+  description: string;
+  startsAt: string;
+  price: number;
+  seatsAvailable: number;
+}
+
+/** Body for updating an event: details only, never seats. */
+export type EventDetailsInput = Partial<Omit<EventInput, 'seatsAvailable'>>;
+
+export interface SearchParams {
+  q?: string;
+  name?: string;
+  venue?: string;
+  category?: string;
+  from?: string;
+  to?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  includePast?: 'true' | 'false';
+}

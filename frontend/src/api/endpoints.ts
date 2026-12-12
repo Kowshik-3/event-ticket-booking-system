@@ -1,0 +1,43 @@
+import { apiRequest } from './client';
+import type {
+  AuthResponse,
+  Booking,
+  EventDetailsInput,
+  EventInput,
+  SearchParams,
+  TicketEvent,
+} from './types';
+
+/** One function per API endpoint. */
+export const api = {
+  register: (body: { name: string; email: string; password: string }) =>
+    apiRequest<AuthResponse>('POST', '/auth/register', body),
+
+  login: (body: { email: string; password: string }) => apiRequest<AuthResponse>('POST', '/auth/login', body),
+
+  listEvents: () => apiRequest<TicketEvent[]>('GET', '/events'),
+
+  searchEvents: (params: SearchParams) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') query.set(key, value);
+    }
+    return apiRequest<TicketEvent[]>('GET', `/events/search?${query.toString()}`);
+  },
+
+  getEvent: (id: number) => apiRequest<TicketEvent>('GET', `/events/${id}`),
+
+  createEvent: (body: EventInput) => apiRequest<TicketEvent>('POST', '/events', body),
+
+  updateEvent: (id: number, body: EventDetailsInput) => apiRequest<TicketEvent>('PUT', `/events/${id}`, body),
+
+  deleteEvent: (id: number) => apiRequest<void>('DELETE', `/events/${id}`),
+
+  bookEvent: (id: number, tickets: number) => apiRequest<Booking>('POST', `/events/${id}/book`, { tickets }),
+
+  addSeats: (id: number, seats: number) => apiRequest<TicketEvent>('POST', `/events/${id}/add-seats`, { seats }),
+
+  myBookings: () => apiRequest<Booking[]>('GET', '/bookings/me'),
+
+  cancelBooking: (id: number) => apiRequest<Booking>('POST', `/bookings/${id}/cancel`),
+};

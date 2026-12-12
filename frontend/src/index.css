@@ -1,0 +1,75 @@
+@import 'tailwindcss';
+
+/* Ticket-stub palette and type, exposed as Tailwind utilities (bg-paper, text-ink, font-display, ...). */
+@theme {
+  --color-paper: #f4efe6;
+  --color-card: #fffdf8;
+  --color-ink: #1c1917;
+  --color-muted: #6b645a;
+  --color-line: #e2d9c8;
+  --color-accent: #d9480f;
+  --color-accent-dark: #b03a0b;
+
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  /* Hide the native number spinners: the booking stepper has its own buttons. */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
+}
+
+@layer components {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply bg-accent text-white hover:bg-accent-dark disabled:bg-muted disabled:hover:bg-muted;
+  }
+  .btn-secondary {
+    @apply border border-line bg-card text-ink hover:border-ink;
+  }
+  .btn-danger {
+    @apply bg-red-700 text-white hover:bg-red-800;
+  }
+  .btn-link {
+    @apply font-semibold text-accent underline-offset-4 hover:underline;
+  }
+  .field-label {
+    @apply mb-1 block text-xs font-semibold tracking-wide text-muted uppercase;
+  }
+  .field-input {
+    @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none;
+  }
+  .field-error {
+    @apply mt-1 text-xs text-red-700;
+  }
+  .card {
+    @apply rounded-xl border border-line bg-card;
+  }
+  .kicker {
+    @apply font-mono text-xs font-semibold tracking-[0.2em] text-accent uppercase;
+  }
+}

@@ -1,0 +1,227 @@
+import { useState, type FormEvent } from 'react';
+import { ApiError, errorMessage } from '../api/client';
+import { CATEGORIES, type Category, type EventDetailsInput, type EventInput, type TicketEvent } from '../api/types';
+import { Alert, Field } from '../components/ui';
+import { CATEGORY_STYLES } from '../lib/categories';
+import { fromLocalInputValue, toLocalInputValue } from '../lib/format';
+
+interface FormValues {
+  code: string;
+  category: Category;
+  name: string;
+  venue: string;
+  description: string;
+  startsAt: string;
+  price: string;
+  seatsAvailable: string;
+}
+
+type Errors = Partial<Record<keyof FormValues, string>>;
+
+const valuesFrom = (event?: TicketEvent): FormValues => ({
+  code: event?.code ?? '',
+  category: event?.category ?? 'concert',
+  name: event?.name ?? '',
+  venue: event?.venue ?? '',
+  description: event?.description ?? '',
+  startsAt: event ? toLocalInputValue(event.startsAt) : '',
+  price: event ? String(event.price) : '',
+  seatsAvailable: '100',
+});
+
+/** Light checks so obvious mistakes are caught before a round trip; the API has the final say. */
+function validate(values: FormValues, isCreate: boolean): Errors {
+  const errors: Errors = {};
+  if (!/^[A-Za-z0-9_-]{2,24}$/.test(values.code.trim())) {
+    errors.code = '2-24 letters, digits, "-" or "_"';
+  }
+  if (!values.name.trim()) errors.name = 'Name is required';
+  if (!values.venue.trim()) errors.venue = 'Venue is required';
+  if (!fromLocalInputValue(values.startsAt)) errors.startsAt = 'Pick a date and time';
+  const price = Number(values.price);
+  if (values.price.trim() === '' || !Number.isFinite(price) || price < 0) errors.price = 'Enter a price of 0 or more';
+  if (isCreate) {
+    const seats = Number(values.seatsAvailable);
+    if (values.seatsAvailable.trim() === '' || !Number.isInteger(seats) || seats < 0) {
+      errors.seatsAvailable = 'Enter a whole number of 0 or more';
+    }
+  }
+  return errors;
+}
+
+/**
+ * Create / edit form. On edit only the fields that changed are sent, and seats
+ * can't be edited here (they change through "+ Seats" and bookings).
+ */
+export function EventForm({
+  event,
+  onSubmit,
+  onCancel,
+}: {
+  event?: TicketEvent;
+  onSubmit: (body: EventInput | EventDetailsInput) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const isCreate = !event;
+  const [values, setValues] = useState<FormValues>(() => valuesFrom(event));
+  const [errors, setErrors] = useState<Errors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const set = (patch: Partial<FormValues>) => setValues((current) => ({ ...current, ...patch }));
+
+  function buildBody(): EventInput | EventDetailsInput {
+    const full: EventInput = {
+      code: values.code.trim(),
+      category: values.category,
+      name: values.name.trim(),
+      venue: values.venue.trim(),
+      description: values.description.trim(),
+      startsAt: fromLocalInputValue(values.startsAt)!,
+      price: Number(values.price),
+      seatsAvailable: Number(values.seatsAvailable),
+    };
+    if (isCreate) return full;
+
+    const original = valuesFrom(event);
+    const changes: EventDetailsInput = {};
+    if (values.code.trim().toUpperCase() !== original.code) changes.code = full.code;
+    if (values.category !== original.category) changes.category = full.category;
+    if (full.name !== original.name) changes.name = full.name;
+    if (full.venue !== original.venue) changes.venue = full.venue;
+    if (full.description !== original.description) changes.description = full.description;
+    if (values.startsAt !== original.startsAt) changes.startsAt = full.startsAt;
+    if (full.price !== event!.price) changes.price = full.price;
+    return changes;
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const found = validate(values, isCreate);
+    setErrors(found);
+    setFormError(null);
+    if (Object.keys(found).length) return;
+
+    const body = buildBody();
+    if (Object.keys(body).length === 0) {
+      setFormError('Nothing has changed yet.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await onSubmit(body);
+    } catch (err) {
+      if (err instanceof ApiError && err.details.length) {
+        const fieldErrors = err.fieldErrors();
+        const known = Object.keys(fieldErrors).filter((field) => field in values);
+        setErrors(Object.fromEntries(known.map((field) => [field, fieldErrors[field]])) as Errors);
+        if (known.length < Object.keys(fieldErrors).length || known.length === 0) setFormError(err.message);
+      } else {
+        setFormError(errorMessage(err, 'Could not save the event'));
+      }
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="grid gap-4 sm:grid-cols-2">
+      <Field label="Code" htmlFor="code" error={errors.code}>
+        <input
+          id="code"
+          className="field-input font-mono uppercase"
+          value={values.code}
+          onChange={(e) => set({ code: e.target.value })}
+          placeholder="ROCK-2030"
+          maxLength={24}
+        />
+      </Field>
+      <Field label="Category" htmlFor="category" error={errors.category}>
+        <select
+          id="category"
+          className="field-input"
+          value={values.category}
+          onChange={(e) => set({ category: e.target.value as Category })}
+        >
+          {CATEGORIES.map((category) => (
+            <option key={category} value={category}>
+              {CATEGORY_STYLES[category].label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="sm:col-span-2">
+        <Field label="Name" htmlFor="event-name" error={errors.name}>
+          <input id="event-name" className="field-input" value={values.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+      </div>
+      <div className="sm:col-span-2">
+        <Field label="Venue" htmlFor="venue" error={errors.venue}>
+          <input id="venue" className="field-input" value={values.venue} maxLength={120} onChange={(e) => set({ venue: e.target.value })} />
+        </Field>
+      </div>
+      <div className="sm:col-span-2">
+        <Field label="Description" htmlFor="description" error={errors.description}>
+          <textarea
+            id="description"
+            rows={3}
+            maxLength={2000}
+            className="field-input"
+            value={values.description}
+            onChange={(e) => set({ description: e.target.value })}
+          />
+        </Field>
+      </div>
+      <Field label="Starts at" htmlFor="startsAt" error={errors.startsAt}>
+        <input
+          id="startsAt"
+          type="datetime-local"
+          className="field-input"
+          value={values.startsAt}
+          onChange={(e) => set({ startsAt: e.target.value })}
+        />
+      </Field>
+      <Field label="Price (₹)" htmlFor="price" error={errors.price}>
+        <input
+          id="price"
+          type="number"
+          min={0}
+          step="0.01"
+          inputMode="decimal"
+          className="field-input font-mono"
+          value={values.price}
+          onChange={(e) => set({ price: e.target.value })}
+        />
+      </Field>
+      {isCreate && (
+        <Field label="Seats" htmlFor="seatsAvailable" error={errors.seatsAvailable}>
+          <input
+            id="seatsAvailable"
+            type="number"
+            min={0}
+            step={1}
+            inputMode="numeric"
+            className="field-input font-mono"
+            value={values.seatsAvailable}
+            onChange={(e) => set({ seatsAvailable: e.target.value })}
+          />
+        </Field>
+      )}
+
+      {formError && (
+        <div className="sm:col-span-2">
+          <Alert>{formError}</Alert>
+        </div>
+      )}
+
+      <div className="flex justify-end gap-2 sm:col-span-2">
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={submitting}>
+          Cancel
+        </button>
+        <button type="submit" className="btn-primary" disabled={submitting}>
+          {submitting ? 'Saving…' : isCreate ? 'Create event' : 'Save changes'}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,69 @@
+import type { ErrorRequestHandler, RequestHandler } from 'express';
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+/** An error that maps directly to an HTTP response: `{ error, details? }`. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly details?: FieldError[],
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
+export const badRequest = (message: string, details?: FieldError[]) => new HttpError(400, message, details);
+export const unauthorized = (message: string) => new HttpError(401, message);
+export const forbidden = (message: string) => new HttpError(403, message);
+export const notFound = (message: string) => new HttpError(404, message);
+export const conflict = (message: string, details?: FieldError[]) => new HttpError(409, message, details);
+
+/** 400 built from field errors, e.g. "Invalid request - tickets: must be at least 1". */
+export function validationError(details: FieldError[]): HttpError {
+  const summary = details.map((d) => `${d.field}: ${d.message}`).join('; ');
+  return badRequest(`Invalid request - ${summary}`, details);
+}
+
+export const notFoundHandler: RequestHandler = (req) => {
+  throw notFound(`No route for ${req.method} ${req.path}`);
+};
+
+interface BodyParserError {
+  type?: string;
+  status?: number;
+}
+
+export interface ErrorLogger {
+  error(...args: unknown[]): void;
+}
+
+/**
+ * Last stop for every error. Known errors become their HTTP response; anything
+ * else is logged on the server and the client only sees a generic message.
+ */
+export function errorHandler(logger: ErrorLogger = console): ErrorRequestHandler {
+  return (error, _req, res, _next) => {
+    if (error instanceof HttpError) {
+      res.status(error.status).json(error.details ? { error: error.message, details: error.details } : { error: error.message });
+      return;
+    }
+
+    const parserError = error as BodyParserError;
+    if (parserError?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Request body is not valid JSON' });
+      return;
+    }
+    if (parserError?.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request body is too large' });
+      return;
+    }
+
+    logger.error('Unhandled error', error);
+    res.status(500).json({ error: 'Something went wrong on our side' });
+  };
+}
